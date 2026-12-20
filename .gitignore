@@ -1,0 +1,17 @@
+/build/
+obj/
+bin/
+.vs/
+*.user
+*.dll
+*.exe
+*.zip
+*.pdb
+*.log
+*.jsonl
+*.dmp
+*.assets
+*.sav
+*.env
+*.png
+*.jpg

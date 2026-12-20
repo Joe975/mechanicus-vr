@@ -1,0 +1,15 @@
+Mechanicus VR
+
+The mod and installer are MIT licensed. They include code adapted from
+Dawn of War IV VR, copyright (c) 2026 Joe Walker, under the same MIT license.
+See LICENSE. https://github.com/Joe975/dawn-of-war-4-vr
+
+The installer obtains BepInEx 5.4.23.2 x64 separately from the BepInEx
+project. Its SHA-256 is pinned in launch.json. The download includes
+HarmonyX, Unity Doorstop, MonoMod and Mono.Cecil. See the upstream release
+and license notices for their terms.
+https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2
+
+The OpenXR loader comes from your SteamVR installation. The game files
+come from your own Steam installation. Neither is included in this ZIP.
+All game names and trademarks belong to their respective owners.
