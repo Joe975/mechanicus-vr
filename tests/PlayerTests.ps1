@@ -22,6 +22,8 @@ function Put([string]$file,[string]$value) {
     [IO.File]::WriteAllText($file,$value)
 }
 try {
+    $license=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $App) 'LICENSE')).Trim()
+    Check ($license.StartsWith('MIT License') -and $license.EndsWith('SOFTWARE.')) 'MIT terms without other game notices'
     foreach ($item in $release.pins.PSObject.Properties) {
         $path=Join-Path $root $item.Name
         Put $path $item.Name

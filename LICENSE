@@ -19,7 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-This license covers SM2VR's own code. It grants nothing in Warhammer 40,000: Space Marine 2,
-which is the property of Saber Interactive, Focus Entertainment and Games Workshop. Third-party
-components keep their own licenses (installer/THIRD_PARTY_NOTICES.txt).

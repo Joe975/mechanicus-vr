@@ -8,9 +8,9 @@ in front of you.
 **Unofficial, free, non-commercial fan mod.** No affiliation with or endorsement
 by Bulwark Studios, Kasedo Games or Games Workshop. Single-player only.
 
-**[Download the experimental Windows installer ZIP](https://github.com/Joe975/mechanicus-vr/releases/download/v0.0.1/MechanicusVR-0.0.1.zip)**
-or see the [release notes and SHA-256](https://github.com/Joe975/mechanicus-vr/releases/tag/v0.0.1).
-Use the installer ZIP, not the GitHub source archive.
+**[Download the experimental Windows installer ZIP](https://github.com/Joe975/mechanicus-vr/releases/download/v0.0.2/MechanicusVR-0.0.2.zip)**
+or see the [release notes and SHA-256](https://github.com/Joe975/mechanicus-vr/releases/tag/v0.0.2).
+Choose the installer ZIP under Assets.
 
 ## Before you start
 

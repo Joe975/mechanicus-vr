@@ -1,4 +1,4 @@
-Mechanicus VR 0.0.1   /   experimental Windows preview
+Mechanicus VR 0.0.2   /   experimental Windows preview
 Unofficial, free, non-commercial. No affiliation with the creators.
 
 1. Install Warhammer 40,000: Mechanicus on Steam (build 14431362).
