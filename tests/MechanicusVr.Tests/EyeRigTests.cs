@@ -22,6 +22,19 @@ public class EyeRigTests
     public void RejectsUnknownHeadPath() => Assert.False(ScriptedHead.TryParse("spin", out _));
 
     [Fact]
+    public void CaptureMotionStartsAtTheSamePhaseAfterAnyLoadingTime()
+    {
+        var clock = new HeadPathClock();
+        clock.Step(HeadPath.Hold,217.38f);
+        Near(0,clock.Step(HeadPath.Yaw,.02f));
+        Near(2.25f,clock.Step(HeadPath.Yaw,2.25f));
+        Near(6.75f,clock.Step(HeadPath.Yaw,4.50f));
+        clock.Step(HeadPath.Hold,8.7f);
+        Near(0,clock.Step(HeadPath.Yaw,.01f));
+        Near(0,clock.Step(HeadPath.Sway,.01f));
+    }
+
+    [Fact]
     public void HoldIsStillAndYawTurnsAboutUp()
     {
         ScriptedHead.Pose(HeadPath.Hold, 0.3f, 15, 0.1f, 2, out var p0, out var r0);

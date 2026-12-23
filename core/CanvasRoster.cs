@@ -20,6 +20,20 @@ namespace MechanicusVr.Core
 
         public void Clear() => live.Clear();
 
+        // Several UI roots share a name. During transitions keep the native
+        // canvas intact if more than one active root owns the requested panel.
+        public static T Unique(IList<T> roots, Predicate<T> matches)
+        {
+            T found = null;
+            for (int i = 0; i < roots.Count; i++)
+            {
+                if (!matches(roots[i])) continue;
+                if (found != null) return null;
+                found = roots[i];
+            }
+            return found;
+        }
+
         public bool Complete(T anchor, T[] previous, T[] audit)
         {
             // A stale registry cannot borrow its anchor from a reference scan.

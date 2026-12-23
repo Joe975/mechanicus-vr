@@ -39,10 +39,10 @@ namespace MechanicusVr
 
         public bool Enabled => plugin.RunDir != null && enabled.Value;
 
-        public void Reset()
+        public void Reset(bool overlayLost = false)
         {
             nextRead = 0;
-            script.Reset();
+            script.Reset(overlayLost);
         }
 
         public void Tick(float now, HandSample[] hands, Func<int, int, Vector3> panelTarget,

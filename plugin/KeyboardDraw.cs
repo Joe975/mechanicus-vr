@@ -42,7 +42,12 @@ namespace MechanicusVr
             return atlas;
         }
 
-        Vec3 KeyPoint(float x, float y) => panel.At(x / panel.W, 1 - y / panel.H);
+        Surface? tabSurface;
+        Vec3 KeyPoint(float x, float y)
+        {
+            var face = tabSurface ?? panel;
+            return face.At(x / face.W, 1 - y / face.H);
+        }
 
         void KeyRect(float x, float y, float w, float h, float u = 0, float end = 1)
         {

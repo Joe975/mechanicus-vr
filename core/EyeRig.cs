@@ -6,6 +6,20 @@ namespace MechanicusVr.Core
     // hold and a moving head). Poses are in the OpenXR LOCAL space, in Unity handedness.
     public enum HeadPath { None, Hold, Yaw, Sway }
 
+    internal struct HeadPathClock
+    {
+        HeadPath previous;
+        float seconds;
+        public float Step(HeadPath path,float dt)
+        {
+            // Loading time and still captures must not choose the starting
+            // phase of a later motion check.
+            seconds = path == previous ? seconds + dt : 0f;
+            previous = path;
+            return seconds;
+        }
+    }
+
     public static class ScriptedHead
     {
         public static bool TryParse(string text, out HeadPath path)

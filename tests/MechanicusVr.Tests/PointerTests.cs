@@ -25,6 +25,60 @@ public class PointerTests : IPointerSink
 
     int Count(PointerEvent action) => sent.FindAll(s => s.action == action).Count;
 
+    [Fact]
+    public void FirstDeliberateClickAfterTrackedMissReachesNewHandPixelOnce()
+    {
+        const string battle = "GameContextBattleControlMe:table";
+        Tick(0, x:400, context:battle);
+        pointer.Tick(false,0,0,false,false,0,battle,.1f,400,655,false,neutralMiss:true);
+        Tick(.2f, true, context:battle, seenX:400);
+        Tick(.3f, true, context:battle);
+        Tick(.45f, held:true, context:battle);
+        Assert.Equal(1,Count(PointerEvent.Down));
+        Assert.Contains((PointerEvent.Down,640,655,true),sent);
+        Assert.Equal(1,Count(PointerEvent.Up));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void MissDoesNotRearmAcrossContextOrWhileHeld(bool held, bool change)
+    {
+        const string battle = "GameContextBattleControlMe:table";
+        Tick(0, context:battle);
+        pointer.Tick(false,0,0,held,false,0,battle,.1f,400,655,false,neutralMiss:true);
+        var context = change ? "pause" : battle;
+        Tick(.2f,true,context:context);
+        Tick(.3f,true,context:context);
+        Assert.Equal(0,Count(PointerEvent.Down));
+    }
+
+    [Fact]
+    public void AnAutomaticPressMustHoverOnceAfterTheContextChanges()
+    {
+        Tick(0,context:"before");
+        Assert.True(pointer.Armed("before"));
+        pointer.Reset();
+        Assert.False(pointer.Armed("before"));
+        // Pressing straight away in the new context is ignored, as in run chessc2.
+        Tick(.1f,true,context:"after");
+        Tick(.3f,context:"after");
+        Assert.Equal(0,Count(PointerEvent.Down));
+        Assert.True(pointer.Armed("after"));
+        Tick(.4f,true,context:"after");
+        Assert.False(pointer.Armed("after"));
+        Tick(.5f,context:"after");
+        Assert.Equal(1,Count(PointerEvent.Down));
+    }
+
+    [Fact]
+    public void OnlyInteriorHoversCanStayOnTheLastTile()
+    {
+        Assert.True(PointerCursor.Interior(672,388,1280,720,32));
+        Assert.False(PointerCursor.Interior(4,388,1280,720,32));
+        Assert.False(PointerCursor.Interior(672,688,1280,720,32));
+    }
+
     const string Customize = "GameContextArkCohortCustomize:panel";
     const string Slots = "Canvas/UIArkMechanicus/ArkCustomization/PositionSlots-NEED_TO_BE_ACTIVE/Offset/ContainerSlots/";
     const string Axe = Slots + "Slot_Axe";
@@ -473,6 +527,24 @@ public class PointerTests : IPointerSink
         pointer.Hold = 0;
         Tick(.03f, held: true);
         Assert.Equal(1, Count(PointerEvent.Up));
+    }
+
+    [Theory]
+    [InlineData(true,  true,  true,  true,  "previous")]
+    [InlineData(false, true,  true,  false, "different")]
+    [InlineData(true,  false, true,  false, "different")]
+    [InlineData(false, true,  false, true,  "unavailable")]
+    public void FailedCursorReadbackIdentifiesTheAttemptedClientPixel(
+        bool own, bool set, bool read, bool unchanged, string result)
+    {
+        var trace = PointerCursor.Miss(702, 569, own, set, read, unchanged);
+        using var record = System.Text.Json.JsonDocument.Parse(trace.ToString());
+        var row = record.RootElement;
+        Assert.Equal(own ? "aim" : "park", row.GetProperty("operation").GetString());
+        Assert.Equal(702, row.GetProperty("x").GetInt32());
+        Assert.Equal(569, row.GetProperty("y").GetInt32());
+        Assert.Equal(set, row.GetProperty("set").GetBoolean());
+        Assert.Equal(result, row.GetProperty("readback").GetString());
     }
 
     [Fact]

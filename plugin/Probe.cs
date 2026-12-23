@@ -21,6 +21,7 @@ namespace MechanicusVr
         float nextTick;
         string cameraSig, canvasSig, contextText, screenSig;
         bool sceneChanged = true;
+        internal int BattleId { get; private set; }
 
         bool contextLookupDone;
         FieldInfo contextInstanceField;
@@ -34,6 +35,8 @@ namespace MechanicusVr
             SceneManager.sceneLoaded += (scene, mode) =>
             {
                 sceneChanged = true;
+                // Additive once per encounter, even on reload of the same map.
+                if (scene.name == "BattleConfig") BattleId++;
                 plugin.Records.Write(new JsonLine().Str("kind", "scene").Str("name", scene.name)
                     .Int("buildIndex", scene.buildIndex).Str("mode", mode.ToString()));
             };

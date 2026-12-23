@@ -10,6 +10,7 @@ public class ContextTextTests
 {
     class GameContextNone { }
     class GameContextBattleControlMe { }
+    class GameContextBattleConfirmMove { }
     class GameContextDungeonPauseMenu { }
     class SystemState
     {
@@ -50,6 +51,28 @@ public class ContextTextTests
         state.Second = null;
         text.Read(state, Fields, true);
         Assert.Equal(":panel", text.ForInput(false));
+    }
+
+    // Joe, 22 Dec t=326.4. A second destination stacks the confirmation, and
+    // A/X, the hints and the tick all stopped recognising the pending move.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASecondDestinationIsStillOnePendingMove(bool reuse)
+    {
+        var layer = new List<object> { new GameContextBattleControlMe(),
+            new GameContextBattleConfirmMove(), new GameContextBattleConfirmMove() };
+        text.Read(new SystemState { First = layer }, Fields, reuse);
+        Assert.Equal(ActionConfirm.Move,text.Live);
+        Assert.Equal(ActionConfirm.Move+" GameContextBattleConfirmMove:table",text.ForInput(true));
+        layer.Add(new GameContextDungeonPauseMenu());
+        text.Read(new SystemState { First = layer }, Fields, reuse);
+        Assert.Equal(ActionConfirm.Move+" GameContextDungeonPauseMenu",text.Live);
+        layer.Clear();
+        text.Read(new SystemState { First = layer }, Fields, reuse);
+        Assert.Equal("",text.Live);
+        Assert.Equal("GameContextBattleConfirmMove GameContextBattleConfirmMoveExtra",
+            ContextText<object>.OneMove("GameContextBattleConfirmMove GameContextBattleConfirmMoveExtra"));
     }
 
     [Fact]

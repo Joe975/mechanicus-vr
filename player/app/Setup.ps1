@@ -237,6 +237,28 @@ function Backup-Saves([string]$Saves,[string]$State) {
     return $backup
 }
 
+# Once for each build of the mod, even when two builds share a version number.
+function Backup-SavesOnce([string]$Saves,[string]$State,$Release) {
+    $mark = Join-Path $State "backup-$($Release.version)-$($Release.pluginHash.Substring(0,8)).txt"
+    if (Test-Path -LiteralPath $mark) { return }
+    $target = Backup-Saves $Saves $State
+    if ($target) { [IO.File]::WriteAllText($mark,$target) }
+}
+
+# What the game log says about the headset. Returns the last change in these lines, or nothing.
+function Get-VrPhase([string[]]$Lines,[bool]$Seen) {
+    $text = $null
+    foreach ($line in $Lines) {
+        if ($line -match 'session state: Focused') { $text='VR focused. Hold B or Y for one second to recenter.'; $Seen=$true }
+        elseif ($line -match 'OpenXR session: eye') { $text='OpenXR session created. Put on the headset.' }
+        elseif ($line -match 'VR off: .*; restarting') { $text='VR stopped for a moment. Starting it again...' }
+        elseif ($Seen -and $line -match 'VR off: ') { $text='VR has stopped. Quit the game, then click Play in VR again.' }
+        elseif (!$Seen -and $line -match 'hooks allowed') { $text='Mod loaded. Waiting for SteamVR...' }
+        elseif (!$Seen -and $line -match '\[Error|OpenXR session closed') { $text='Check SteamVR and the game log if VR has not started.' }
+    }
+    [pscustomobject]@{Text=$text; Seen=$Seen}
+}
+
 function Set-BepInExSettings([string]$Path, [string[]]$Settings) {
     $lines = New-Object System.Collections.Generic.List[string]
     if (Test-Path -LiteralPath $Path) { foreach ($l in [IO.File]::ReadAllLines($Path)) { $lines.Add($l) } }
@@ -262,41 +284,48 @@ function Set-BepInExSettings([string]$Path, [string[]]$Settings) {
 }
 
 
-function Write-PlayerConfig([string]$State,$Release,$Options) {
+function Write-PlayerConfig([string]$State,$Release) {
     $path = Get-OwnedPath "$State\game" $ModConfig
     $saved = Get-OwnedPath $State 'config\local.mechanicus-vr.cfg'
     $base = Get-OwnedPath $State 'config\defaults.json'
     if (!(Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath $saved)) { [IO.File]::Copy($saved,$path) }
     $current = @{}
+    $builtIn = @{}
     $section = ''
+    $default = $null
     if (Test-Path -LiteralPath $path) {
         foreach ($line in [IO.File]::ReadAllLines($path)) {
-            if ($line -match '^\s*\[([^\]]+)\]') { $section = $Matches[1] }
-            elseif ($line -match '^\s*([^#;=]+?)\s*=\s*(.*)$') { $current["$section.$($Matches[1])"] = $Matches[2].Trim() }
+            if ($line -match '^\s*\[([^\]]+)\]') { $section = $Matches[1]; $default = $null }
+            elseif ($line -match '^\s*# Default value:\s*(.*)$') { $default = $Matches[1].Trim() }
+            elseif ($line -match '^\s*([^#;=]+?)\s*=\s*(.*)$') {
+                $key = "$section.$($Matches[1])"
+                $current[$key] = $Matches[2].Trim()
+                if ($null -ne $default) { $builtIn[$key] = $default }
+                $default = $null
+            }
         }
     }
     $old = if (Test-Path -LiteralPath $base) { Get-Content -LiteralPath $base -Raw | ConvertFrom-Json }
     $values = @{}
-    foreach ($item in $Release.settings.PSObject.Properties) {
+    # Remember the applied preset as the merge base so the player's own values
+    # survive updates. The seat, turning and HUD belong to the headset's settings card.
+    $defaults = $Release.settings
+    # Launchers up to 0.0.2 stored the HUD distance of their Raised view as the
+    # default. Keep it as the player's choice.
+    if ($old -and $old.'Panel.HudDistance' -eq '1.2') { $old.'Panel.HudDistance' = '' }
+    foreach ($item in $defaults.PSObject.Properties) {
         $key = $item.Name
         $forced = $key -like 'Test.*' -or $key -in 'OpenXR.Enabled','Stereo.Enabled','Stereo.SourceCamera'
-        if ($forced -or !$current.ContainsKey($key) -or ($old -and $old.$key -eq $current[$key])) {
+        # The mod writes its own default for every setting. For a setting new to this
+        # preset, only a different value is the player's choice.
+        $untouched = $old -and !$old.PSObject.Properties[$key] -and $builtIn.ContainsKey($key) -and $builtIn[$key] -eq $current[$key]
+        if ($forced -or $untouched -or !$current.ContainsKey($key) -or ($old -and $old.$key -eq $current[$key])) {
             $values[$key] = $item.Value
         }
     }
-    $values['Seated.SmoothTurn'] = if ($Options.turn -eq 'Smooth') { 'true' } else { 'false' }
-    if ($Options.view -eq 'Raised') {
-        $values['Seated.HeightMetres']='0.61'
-        $values['Seated.ForwardMetres']='0.63'
-        $values['Panel.HudPitch']='0'
-    } elseif ($Options.view -eq 'Standard') {
-        $values['Seated.HeightMetres']='0.45'
-        $values['Seated.ForwardMetres']='0.7'
-        $values['Panel.HudPitch']='19'
-    }
     Set-BepInExSettings $path @($values.Keys | Sort-Object | ForEach-Object { "$_=$($values[$_])" })
     Save-ModSettings $State
-    [IO.File]::WriteAllText($base,($Release.settings | ConvertTo-Json))
+    [IO.File]::WriteAllText($base,($defaults | ConvertTo-Json))
 }
 
 # Save only the seven display values affected by the VR window. Restore a

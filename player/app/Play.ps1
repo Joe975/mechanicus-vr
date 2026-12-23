@@ -18,14 +18,11 @@ try {
     $logs = Join-Path $State 'logs'
     [void][IO.Directory]::CreateDirectory($logs)
     $saves = Join-Path $env:USERPROFILE 'AppData\LocalLow\BulwarkStudios\Mechanicus\Saves'
-    if (!(Test-Path -LiteralPath "$State\backup-$($release.version).txt")) {
-        $target = Backup-Saves $saves $State
-        if ($target) { [IO.File]::WriteAllText("$State\backup-$($release.version).txt",$target) }
-    }
-    Write-PlayerConfig $State $release $options
+    Backup-SavesOnce $saves $State $release
+    Write-PlayerConfig $State $release
     $spec = Get-LaunchSpec $State $release
     $facts = [ordered]@{mod=$release.version; plugin=$release.pluginHash; build=$release.build; os=[Environment]::OSVersion.VersionString
-        args=$spec.Arguments; view=$options.view; turn=$options.turn; utc=[DateTime]::UtcNow.ToString('o')}
+        args=$spec.Arguments; utc=[DateTime]::UtcNow.ToString('o')}
     [IO.File]::WriteAllText("$logs\session.json",($facts | ConvertTo-Json))
     $log = Join-Path $game 'BepInEx\LogOutput.log'
     if (Test-Path -LiteralPath $log) { [IO.File]::Copy($log,"$logs\previous.log",$true); [IO.File]::Delete($log) }
@@ -36,20 +33,22 @@ try {
         $process = [Diagnostics.Process]::Start($spec)
         $started = $true
         $position = 0L
-        $phase = 0
+        $seen = $false
+        $rest = ''
         while (!$process.WaitForExit(750)) {
-            if ($phase -ge 3 -or !(Test-Path -LiteralPath $log)) { continue }
+            if (!(Test-Path -LiteralPath $log)) { continue }
             try {
                 $file = [IO.File]::Open($log,'Open','Read','ReadWrite')
                 try {
                     $file.Position = $position
-                    $lines = [IO.StreamReader]::new($file).ReadToEnd()
+                    $new = $rest + [IO.StreamReader]::new($file).ReadToEnd()
                     $position = $file.Position
                 } finally { $file.Dispose() }
-                if ($lines -match 'session state: Focused') { Set-Phase 'VR focused. Hold B or Y for one second to recenter.'; $phase=3 }
-                elseif ($lines -match 'OpenXR session: eye') { Set-Phase 'OpenXR session created. Put on the headset.'; $phase=2 }
-                elseif ($phase -lt 1 -and $lines -match 'hooks allowed') { Set-Phase 'Mod loaded. Waiting for SteamVR...'; $phase=1 }
-                elseif ($lines -match '\[Error|OpenXR session closed') { Set-Phase 'Check SteamVR and the game log if VR has not started.' }
+                # Keep a half-written last line for the next look.
+                $lines = $new -split "`r?`n"
+                $rest = $lines[-1]
+                $found = Get-VrPhase $lines[0..($lines.Count-2)] $seen
+                if ($lines.Count -gt 1) { $seen = $found.Seen; if ($found.Text) { Set-Phase $found.Text } }
             } catch [IO.IOException] { continue }
         }
     } finally {

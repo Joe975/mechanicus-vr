@@ -18,7 +18,7 @@ namespace MechanicusVr.Core
         readonly Action<JsonLine> report;
         long offset;
         int line;
-        bool ready;
+        bool ready, partialLine, discardTail;
         VirtualHandCommand current;
         enum Phase { Waiting, Aiming, Pressed, Releasing }
         Phase phase;
@@ -43,16 +43,30 @@ namespace MechanicusVr.Core
                     bytes.SetLength(0);
                     offset = file.Position;
                     line++;
-                    if (text.Length != 0 && text[0] != '#')
+                    if (discardTail) discardTail = false;
+                    else if (text.Length != 0 && text[0] != '#')
                         pending.Enqueue(new VirtualHandCommand(line, text));
                 }
+                partialLine = bytes.Length != 0;
             }
         }
 
-        public void Reset()
+        public void Reset(bool overlayLost = false)
         {
             ready = false;
             Release();
+            // A closed guide or keyboard changes the meaning of every
+            // remaining pixel. Do not feed that batch to the game below it.
+            if (overlayLost)
+            {
+                discardTail |= partialLine;
+                while (current != null || pending.Count > 0)
+                {
+                    if (current == null) current = pending.Dequeue();
+                    Finish("overlay reset before completion");
+                }
+                return;
+            }
             if (current != null && phase != Phase.Waiting) Finish("reset before completion");
         }
 
@@ -101,7 +115,8 @@ namespace MechanicusVr.Core
                     state[c.Hand].StickY = c.StickY;
                     break;
                 case "pose":
-                    if (!Pose(c.Hand, c.Position, c.Direction)) { Finish("invalid direction"); return; }
+                case "glove":
+                    if (!Pose(c.Hand, c.Position, c.Direction, c.Verb == "glove")) { Finish("invalid direction"); return; }
                     break;
                 case "panel":
                 case "world":
@@ -155,7 +170,7 @@ namespace MechanicusVr.Core
             return false;
         }
 
-        bool Pose(int hand, Vec3 origin, Vec3 direction)
+        bool Pose(int hand, Vec3 origin, Vec3 direction, bool glove = false)
         {
             if (!VirtualHandCommand.Finite(direction.Length) || direction.Length == 0) return false;
             // Yaw then local pitch, with zero roll. Also handles straight up/down and -Z.
@@ -164,8 +179,14 @@ namespace MechanicusVr.Core
             Quat q = Quat.AxisAngle(Vec3.Up, yaw) * Quat.AxisAngle(Vec3.Right, pitch);
             ref var h = ref state[hand];
             h.Active = h.AimValid = h.GripValid = true;
-            h.AimPosition = h.GripPosition = origin;
-            h.AimRotation = h.GripRotation = q;
+            var aim = new PanelPose(origin, q);
+            if (glove) aim = HandFit.Aim(hand, aim);
+            // A real controller's grip pose is well away from its laser pose.
+            var grip = HandFit.Mirror(HandFit.IndexGrip, hand).Into(aim);
+            h.AimPosition = aim.Position;
+            h.AimRotation = aim.Rotation;
+            h.GripPosition = grip.Position;
+            h.GripRotation = grip.Rotation;
             return true;
         }
 
@@ -192,6 +213,7 @@ namespace MechanicusVr.Core
                 case "confirm": h.Confirm = level; break;
                 case "grip": h.Squeeze = level; break;
                 case "stickclick": h.StickClick = level; break;
+                case "touch": h.TriggerTouched = level > .5f; break;
             }
         }
 
@@ -203,6 +225,7 @@ namespace MechanicusVr.Core
             for (int i = 0; i < 2; i++)
             {
                 ref var h = ref state[i];
+                h.TriggerTouched = false;
                 h.Select = h.Back = h.Confirm = h.Squeeze = h.StickClick = h.StickX = h.StickY = 0;
             }
         }

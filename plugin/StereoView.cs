@@ -33,6 +33,7 @@ namespace MechanicusVr
         public readonly ConfigEntry<bool> RenderWhenIdle;
 
         Camera source;
+        internal Camera BattleCamera => source;
         public readonly VrSurface SurfaceView;
         readonly SeatedRig rig;
         readonly DecalPass decals;
@@ -47,7 +48,7 @@ namespace MechanicusVr
         BeforeUiCapture desktopSample;
         RawPanelShot pendingPanel;
         DeferredPanelEyes deferredPanel;
-        float clock;
+        HeadPathClock pathClock;
         public string SourceName { get; private set; }
         public float LastUnitsPerMetre { get; private set; }
         public int Rendered { get; private set; }
@@ -141,6 +142,19 @@ namespace MechanicusVr
             }
         }
 
+        internal void ObserveTravel(JsonLine row)
+        {
+            if (SurfaceView.Table) row.Obj("travel", rig.ObserveTravel());
+        }
+
+        internal void ProjectCell(JsonLine row, Vector3 world)
+        {
+            if (!SurfaceView.Table) return;
+            var p = rig.ToLocal(world);
+            row.Obj("local",Observe.Local(new Vec3(p.x,p.y,p.z)));
+            Project(row,world);
+        }
+
         // Render both eyes for `views` (OpenXR LOCAL space). `layer` gets the poses actually
         // rendered (the scripted head's when one is set), for the projection layer. False with a
         // reason when there is nothing to render.
@@ -161,7 +175,6 @@ namespace MechanicusVr
                 pendingPanel = null;
             }
             reason = null;
-            clock += dt;
             bool table = FindSource();
             if (table && refresh && !BattleViews.ValidPair(views))
             {
@@ -172,6 +185,7 @@ namespace MechanicusVr
             EnsureTargets(width, height);
 
             var path = Path;
+            float clock = pathClock.Step(path,dt);
             bool scripted = path != HeadPath.None;
             Vec3 sp = default;
             Quat sr = default;
@@ -183,6 +197,15 @@ namespace MechanicusVr
             ViewPoses.Apply(views, pos, rot, scripted, sp, sr);
 
             EyeRig.Head(pos[0], pos[1], rot[0], out var middle, out var face);
+            if (snapshotBase != null && scripted && plugin.RunDir != null)
+            {
+                var forward = face * Vec3.Forward;
+                plugin.Records.Write(new JsonLine().Str("kind","snapshot-pose")
+                    .Str("snapshot",System.IO.Path.GetFileName(snapshotBase))
+                    .Str("path",path.ToString()).Num("seconds",clock)
+                    .Num("x",middle.X).Num("y",middle.Y).Num("z",middle.Z)
+                    .Num("forwardX",forward.X).Num("forwardY",forward.Y).Num("forwardZ",forward.Z));
+            }
             SurfaceView.Place(table ? source : null, middle, face, dt,
                 table ? EyeRig.UnitsPerMetre(unitsPerMetre.Value, PivotDistance(source.transform), viewMetres.Value) : 1f);
             LastUnitsPerMetre = table ? rig.UnitsPerMetre : 0;
@@ -233,16 +256,26 @@ namespace MechanicusVr
                     cam.projectionMatrix = ToUnity(StereoMath.Projection(fov, near, far));
                     if (currentEffects == "Game") ApplyAntialiasing(cam.gameObject);
                 }
+                SurfaceView.UpdateTurnMarker(pos,rot[0],views);
             }
-            bool graded = grading.TryRender(table ? source : null, currentEffects, snapshotBase);
-            for (int e = 0; e < 2; e++)
+            bool holding = table && SurfaceView.Held.Count > 0;
+            try
             {
-                var fov = new EyeFov(views[e].Fov.AngleLeft, views[e].Fov.AngleRight, views[e].Fov.AngleUp, views[e].Fov.AngleDown);
-                if (table && !graded) decals.Render(eyes[e], source, snapshotBase != null);
-                SurfaceView.Draw(targets[e], ToUnity(StereoMath.Projection(fov,.01f,100f)),
-                    ToUnity(StereoMath.WorldToCamera(pos[e],rot[e])), pos[e]);
-                layer[e] = ViewPoses.Layer(views[e], pos[e], rot[e]);
+                if (holding) SurfaceView.Held.Show(true);
+                bool graded = grading.TryRender(table ? source : null, currentEffects, snapshotBase);
+                for (int e = 0; e < 2; e++)
+                {
+                    var fov = new EyeFov(views[e].Fov.AngleLeft, views[e].Fov.AngleRight, views[e].Fov.AngleUp, views[e].Fov.AngleDown);
+                    if (table && !graded) decals.Render(eyes[e], source, snapshotBase != null);
+                    var projection = ToUnity(StereoMath.Projection(fov,.01f,100f));
+                    var view = ToUnity(StereoMath.WorldToCamera(pos[e],rot[e]));
+                    SurfaceView.Draw(targets[e], projection, view, pos[e]);
+                    if (snapshotBase != null)
+                        SurfaceView.TraceOverlay(System.IO.Path.GetFileName(snapshotBase),e,projection,view);
+                    layer[e] = ViewPoses.Layer(views[e], pos[e], rot[e]);
+                }
             }
+            finally { if (holding) SurfaceView.Held.Show(false); }
             plugin.Xr.Trace.Mark(Phase.Drawn);
             Rendered++;
             if (reference != null)
@@ -273,7 +306,8 @@ namespace MechanicusVr
             {
                 if (eyes[0] != null || eyes[1] != null) DestroyClones();
                 source = null;
-                rig.Reset();
+                // SeatedTable preserves placement for this battle even if
+                // the game supplies a new camera after a cutaway.
                 if (wantTable)
                     foreach (var cam in Camera.allCameras)
                         if (cam.targetTexture == null && Probe.PathOf(cam.transform) == Surface.Battle)

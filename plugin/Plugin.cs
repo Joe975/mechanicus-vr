@@ -13,7 +13,7 @@ namespace MechanicusVr
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "local.mechanicus-vr";
-        public const string Version = "0.0.1";
+        public const string Version = "0.0.3";
 
         internal int Build;
         internal bool HooksAllowed => Build != GameBuild.Unknown;
@@ -33,7 +33,8 @@ namespace MechanicusVr
         internal Canvas[] SceneCanvases => probe.SceneCanvases;
         GameObserver observer;
         ConfigEntry<bool> reuseContextText;
-        internal string LiveContext => probe.Active.Current;
+        internal string LiveContext => probe.Active.Live;
+        internal int BattleId => probe.BattleId;
         internal string InputContext(bool table) => probe.Active.ForInput(table);
         FlatDriver driver;
         XrRuntime xr;
@@ -50,7 +51,7 @@ namespace MechanicusVr
                 "How often the probe looks for camera, canvas and game-context changes (seconds).");
             reuseContextText = Config.Bind("Controls", "ReuseContextText", false,
                 "Reuse identical game and input context strings. Still inspect every layer each update.");
-            EndTurnHoldSeconds = Config.Bind("Controls", "EndTurnHoldSeconds", 0.75f,
+            EndTurnHoldSeconds = Config.Bind("Controls", "EndTurnHoldSeconds", HoldToConfirm.DefaultSeconds,
                 "Hold time on End Turn before it fires (CONTROLS.md).");
             RunInBackground = Config.Bind("Test", "RunInBackground", true,
                 "Keep the game running without window focus. Only applies in test runs (MECHVR_RUN_DIR set).");
@@ -79,6 +80,23 @@ namespace MechanicusVr
             Records.Write(new JsonLine().Str("kind", "start").Str("plugin", Version).Str("pluginSha256", PluginHash)
                 .Int("build", Build).Bool("hooksAllowed", HooksAllowed)
                 .Str("assemblyCSharpSha256", assembly).Str("unityPlayerSha256", player));
+
+            string expectedProfile = Environment.GetEnvironmentVariable("MECHVR_TEST_PROFILE");
+            if (RunDir != null && !string.IsNullOrEmpty(expectedProfile))
+            {
+                bool matches = Application.companyName == "MechVRTestOnly" && Application.productName == "Mechanicus"
+                    && string.Equals(Path.GetFullPath(Application.persistentDataPath), Path.GetFullPath(expectedProfile),
+                                     StringComparison.OrdinalIgnoreCase);
+                Records.Write(new JsonLine().Str("kind", "test-profile").Str("company", Application.companyName)
+                    .Str("product", Application.productName).Bool("matches", matches));
+                if (!matches)
+                {
+                    Logger.LogError("Unexpected test profile. Stopping before driver setup.");
+                    enabled = false;
+                    Application.Quit();
+                    return;
+                }
+            }
 
             decalTextures = new DecalTexturePatch(this, Config);
             cursorMaterials = new CursorMaterialPatch(this, Config);

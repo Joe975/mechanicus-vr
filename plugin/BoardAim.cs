@@ -17,6 +17,7 @@ namespace MechanicusVr
         readonly ConfigEntry<float> maxError;
         readonly Func<int, int, bool> blocked;
         bool hudBlocked;
+        public bool HudBlocked => hudBlocked;
         Query query;
         Camera camera;
         BoardHits native;
@@ -28,6 +29,8 @@ namespace MechanicusVr
             if (blocksWorld != null) blocked = (x, y) => hudBlocked = blocksWorld(x, y);
             enabled = config.Bind("BoardAim", "Enabled", false,
                 "Experimental battle targeting on native Ground and targetable colliders. Off uses the pivot plane.");
+            wholeTile = config.Bind("BoardAim","WholeTile",true,
+                "Assist single-target attacks on visible hostile units using the occupied cell.");
             typedPhysics = config.Bind("BoardAim", "TypedPhysics", false,
                 "Read physics hits directly. On failure use reflection until switched off and back on.");
             throughPlatform = config.Bind("BoardAim", "ThroughPlatform", true,
@@ -64,6 +67,8 @@ namespace MechanicusVr
         // check UI at the returned pixel there, even if the ray missed the tracked HUD.
         public bool TryProject(Camera source, Ray ray, out Vector3 world, out int x, out int y, out bool floor)
         {
+            AssistedUnit = 0;
+            hudBlocked = false;
             floor = false;
             world = default;
             x = y = -1;
@@ -72,17 +77,101 @@ namespace MechanicusVr
             {
                 camera = source;
                 native = default;
-                hudBlocked = false;
                 var hand = Cast(ray);
                 var aim = hand.Nearest;
                 if (aim.Valid) world = V(aim.Point);
                 floor = aim.Valid && aim.Unit == 0 && ray.direction.y < 0;
                 bool paired = BoardProjection.Pair(this, Screen.width, Screen.height, aim, maxError.Value, out x, out y, blocked);
+                if (wholeTile.Value && aim.Valid && aim.Unit != 0 && (!paired || hand.OnHatch) &&
+                    plugin.LiveContext == EnemyTile.Attack && !hudBlocked &&
+                    PointerCursor.Inside(x,y,Screen.width,Screen.height) &&
+                    (!hand.OnHatch || ray.direction.y < 0))
+                {
+                    var tile = hand.OnHatch ? enemies.At(aim.Point,maxError.Value) : enemies.ById(aim.Unit);
+                    var pick = tile.Recover(plugin.LiveContext,hand,native,maxError.Value);
+                    if (pick != TilePick.None)
+                    {
+                        // Keep the exact pixel for a depth mismatch. A hatch or a
+                        // silhouette miss needs a new, independently verified pixel.
+                        var target = pick == TilePick.Direct ? native.Native :
+                            Resolve(tile,ray.origin,out x,out y,true);
+                        Log(pick == TilePick.Direct ? "unit" : "surface",x,y,hand,target.Valid);
+                        if (!target.Valid) return false;
+                        AssistedUnit = target.Unit;
+                        if (pick == TilePick.Surface) world = V(target.Point);
+                        return true;
+                    }
+                }
+                if (wholeTile.Value && floor && EnemyTile.Eligible(plugin.LiveContext,aim) &&
+                    !hudBlocked && native.Native.Valid)
+                {
+                    var tile = enemies.At(aim.Point,maxError.Value);
+                    // A seated ray can hit the floor when the same native
+                    // pixel already lands on the miniature. Never switch an
+                    // obstructed pixel away from some other unit.
+                    if (tile.Unit != 0 && (paired || native.Native.Unit == tile.Unit))
+                    {
+                        var target = Resolve(tile,ray.origin,out x,out y);
+                        Log("tile",x,y,hand,target.Valid);
+                        if (!target.Valid) return false;
+                        AssistedUnit = target.Unit;
+                        world = V(target.Point);
+                        floor = false;
+                        return true;
+                    }
+                }
                 Log("pair", x, y, hand, paired);
                 return paired;
             }
             catch (Exception e) { floor = false; return Failed(e); }
             finally { camera = null; }
+        }
+
+        readonly EnemyTiles enemies = new EnemyTiles();
+        internal EnemyTiles Pieces => enemies;
+        internal bool TryTurn(out Vector3 position,out bool friendly,out int id) =>
+            enemies.TryTurn(out position,out friendly,out id);
+        readonly ConfigEntry<bool> wholeTile;
+        public int AssistedUnit { get; private set; }
+
+        // Only called over empty overview pixels, after the game's UI raycast.
+        // A failed assist leaves the ordinary flat mouse route intact.
+        public int OverviewUnit(Camera source,ref int x,ref int y)
+        {
+            if (!Enabled || !wholeTile.Value || plugin.LiveContext != EnemyTile.Attack ||
+                !source || !source.isActiveAndEnabled || source.targetTexture) return 0;
+            try
+            {
+                camera = source;
+                var ray = source.ScreenPointToRay(new Vector3(x,Screen.height-1-y,0));
+                var hits = Cast(ray);
+                var hit = hits.Native;
+                if (!EnemyTile.Eligible(plugin.LiveContext,hit)) return 0;
+                var tile = enemies.At(hit.Point,maxError.Value);
+                if (tile.Unit == 0) return 0;
+                var target = Resolve(tile,ray.origin,out int px,out int py);
+                if (!target.Valid) return 0;
+                x = px;
+                y = py;
+                Log("tile-overview",x,y,hits,true);
+                return target.Unit;
+            }
+            catch (Exception e) { Failed(e); return 0; }
+            finally { camera = null; }
+        }
+
+        BoardHit Resolve(EnemyTile tile,Vector3 origin,out int x,out int y,bool surface = false)
+        {
+            var center = V(tile.Pivot);
+            var sight = Cast(new Ray(origin,center-origin)).Nearest;
+            if (surface && sight.Valid && sight.Unit == tile.Unit && sight.Point.Y > center.y)
+            {
+                // The base and the near rim may both project onto the hatch.
+                // Recast to the centre at the observed contact height instead.
+                center.y = sight.Point.Y;
+                sight = Cast(new Ray(origin,center-origin)).Nearest;
+            }
+            return tile.Project(this,Screen.width,Screen.height,sight,blocked,out x,out y,surface);
         }
 
         Vec3 IBoardView.Project(Vec3 world)
@@ -160,6 +249,7 @@ namespace MechanicusVr
             readonly int obstacle = LayerMask.NameToLayer("Obstacle4");
             readonly int notWalkable = LayerMask.NameToLayer("NotWalkable");
             readonly Type emerge = Type.GetType("Mechanicus.Dungeon.Entities.EmergePlatform, Assembly-CSharp", true);
+            readonly Type trap = Type.GetType("Mechanicus.Dungeon.Entities.NodeScarabsTrap, Assembly-CSharp");
             readonly MethodInfo raycast;
             readonly PropertyInfo point, distance, collider, transform;
             readonly Type[] owners;
@@ -237,7 +327,7 @@ namespace MechanicusVr
                     if (!shape) continue;
                     int unit = 0;
                     int layer = shape.gameObject.layer;
-                    bool scenery = false, platform = false;
+                    bool scenery = false, platform = false, hatch = false;
                     if (layer != ground)
                     {
                         var root = typed ? RootTyped(buffer, i) : transform.GetValue(raw, null) as Transform;
@@ -245,6 +335,7 @@ namespace MechanicusVr
                         var owner = Owner(root);
                         if (!owner) continue;
                         unit = owner.GetInstanceID();
+                        hatch = layer == notWalkable && owner.GetType() == trap && owner.transform != shape.transform;
                         // Ekropis_B_01: EmergePlatform implements INodeInteractive but also
                         // parents terrace walls and path blockers. Only classify inherited
                         // scenery here. A closer component still owns its own collider.
@@ -258,7 +349,7 @@ namespace MechanicusVr
                         length = (float)distance.GetValue(raw, null);
                     }
                     hits.Add(new BoardHit(C(position), length, shape.GetInstanceID(), unit, layer),
-                        scenery, platform && throughPlatform);
+                        scenery, platform && throughPlatform,hatch);
                 }
                 return hits;
             }

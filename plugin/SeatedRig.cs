@@ -84,14 +84,17 @@ namespace MechanicusVr
             table.Reset();
         }
 
+        public void Suspend() => table.Suspend();
+
         public void Update(Camera source, float unitsPerMetre, Vector3 head, Quaternion rotation,
             HandSample[] hands, bool controlsActive, bool recenter, float dt)
         {
-            if (source == null) { Reset(); return; }
+            if (source == null) { Suspend(); return; }
             int id = source.GetInstanceID();
             var cam = source.transform;
             Transform pivot = null;
-            bool placing = table.NeedsPlacement(id, recenter);
+            int battle = plugin.BattleId;
+            bool placing = table.NeedsPlacement(id, recenter, battle);
             if (placing)
             {
                 pivot = cam.parent;
@@ -100,8 +103,12 @@ namespace MechanicusVr
             table.Settings.Grip = new Thresholds(press?.Value ?? Thresholds.DefaultPress,
                 release?.Value ?? Thresholds.DefaultRelease);
             if (table.Update(id, V(cam.position), Q(cam.rotation), pivot != null ? V(pivot.position) : (Vec3?)null,
-                unitsPerMetre, V(head), Q(rotation), hands, controlsActive, recenter, dt, scaleChanged, footprint.Read(placing)))
+                unitsPerMetre, V(head), Q(rotation), hands, controlsActive, recenter, dt, scaleChanged, footprint.Read(placing), battle))
             {
+                Placement++;
+                plugin.Records.Write(new JsonLine().Str("kind","table-placement").Int("cameraId",id)
+                    .Int("battleId",battle).Bool("recenter",recenter).Str("context",plugin.LiveContext)
+                    .Str("focus",table.BoardFocus.ToString()).Num("unitsPerMetre",UnitsPerMetre));
                 plugin.Log.LogInfo("Seated placement " + Probe.PathOf(cam) +
                     " focus=" + (pivot != null ? pivot.position.ToString() : "camera ray") +
                     " LOCAL head=" + head + " world head=" + ToWorld(head) + " units/m=" + UnitsPerMetre +
@@ -113,6 +120,10 @@ namespace MechanicusVr
         }
 
         public float UnitsPerMetre => table.UnitsPerMetre;
+        internal JsonLine ObserveTravel() => Observe.Travel(table, footprint.Current);
+        public int Placement { get; private set; }
+        public PanelPose WorldFrame => new PanelPose(table.ToLocal(Vec3.Zero),
+            table.ToWorldRotation(Quat.Identity).Inverse,1f / UnitsPerMetre);
         public Vector3 ToWorld(Vector3 local) => Unity(table.ToWorld(V(local)));
         public Vector3 ToLocal(Vector3 world) => Unity(table.ToLocal(V(world)));
         public Quaternion ToWorldRotation(Quaternion local)

@@ -81,6 +81,59 @@ public class SeatedTableTests
     }
 
     [Fact]
+    public void LeanDuringAttackCannotRebaseTheTableOnTheNativeFollowCamera()
+    {
+        Step();
+        var landmark = table.ToLocal(Pivot + Vec3.Right);
+        var lean = head + new Vec3(.81f,0,0);
+        bool centre = Surface.CenterSeat(true,false,true,(lean-head).Length,.8f);
+        table.Update(1,CameraPos-Vec3.Right,Yaw(70),Pivot-Vec3.Right,Units,lean,
+            Yaw(30),hands,true,centre,.02f);
+        Near.Eq(landmark,table.ToLocal(Pivot + Vec3.Right));
+        Step();
+        Near.Eq(landmark,table.ToLocal(Pivot + Vec3.Right));
+    }
+
+    [Fact]
+    public void CameraReplacementDuringATurnKeepsTheAdjustedBoard()
+    {
+        table.Settings.InclineDegrees = 17;
+        void Play() => table.Update(1,CameraPos,Camera,Pivot,Units,head,Yaw(0),hands,true,false,.02f,battle:5);
+        Play();
+        hands[0].StickY = hands[1].StickX = 1;
+        Play();
+        var mark = table.ToLocal(Pivot + Vec3.Right);
+        var up = table.ToWorldRotation(Yaw(0)) * Vec3.Up;
+        var moved = table.BoardFocus;
+        table.Suspend(); // Overview or cutaway.
+        Assert.False(table.Update(2,CameraPos,Yaw(85),Pivot*3,7,head,Yaw(42),hands,true,false,.02f,battle:5));
+        Near.Eq(mark,table.ToLocal(Pivot + Vec3.Right));
+        Near.Eq(up,table.ToWorldRotation(Yaw(0)) * Vec3.Up);
+        Near.Eq(moved,table.BoardFocus);
+        Near.Eq(Units,table.UnitsPerMetre);
+        Assert.True(table.NeedsPlacement(2,true,5));
+        Assert.True(table.Update(2,CameraPos,Yaw(85),Pivot*3,7,head,Yaw(42),hands,true,false,.02f,battle:6));
+        Near.Eq(Pivot*3,table.BoardFocus);
+    }
+
+    [Fact]
+    public void ReturningCameraPreservesLandmarkAndReleasesAnInterruptedGrab()
+    {
+        Step();
+        hands[0].Squeeze = 1;
+        Step();
+        hands[0].GripPosition += Vec3.Right * .2f;
+        Step();
+        var landmark = table.ToLocal(Pivot);
+        table.Suspend();
+        hands[0].GripPosition += Vec3.Right;
+        table.Update(1,CameraPos,Yaw(90),Pivot-Vec3.Right,Units,head,Yaw(0),hands,true,false,.02f);
+        Near.Eq(landmark,table.ToLocal(Pivot));
+        Assert.True(table.NeedsPlacement(2,false));
+        Assert.True(table.NeedsPlacement(1,true));
+    }
+
+    [Fact]
     public void PhysicalLeanAndLookRemainTrackedDespiteSourceMotionAndZoom()
     {
         Step();

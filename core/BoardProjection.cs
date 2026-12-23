@@ -40,14 +40,28 @@ namespace MechanicusVr.Core
         public BoardHit Platform { get; private set; }
         public int FirstUnit { get; private set; }
         public int OtherUnit { get; private set; }
+        BoardHit hatch;
+        bool thirdUnit;
+        public bool OnHatch => hatch.Valid && Nearest.Collider == hatch.Collider;
+
+        // Still reject this pixel. Only a different, unambiguous ray may
+        // replace it. Unity can return hits in any order, including repeats.
+        public bool HatchBehind(int id) =>
+            id != 0 && hatch.Valid && hatch.Unit != id && OtherUnit != 0 && !thirdUnit &&
+            Nearest.Unit == id && hatch.Distance > Candidate.Distance;
+
+        public bool SameHatch(BoardHit hand,int occupant,float tolerance) =>
+            OnHatch && hand.Collider == hatch.Collider && hand.Matches(hatch,tolerance) &&
+            !thirdUnit && (OtherUnit == 0 || FirstUnit == occupant || OtherUnit == occupant);
 
         // A single EmergePlatform can own both deep level geometry and invisible
         // navigation volumes. Only bypass that owner in verified input contexts.
         public static bool ThroughPlatform(string context) =>
             context == "GameContextBattleControlMe" ||
-            context == "GameContextBattleControlSkill GameContextBattleSkillAttackSingleTarget";
+            context == EnemyTile.Attack;
 
-        public void Add(BoardHit hit, bool platformScenery = false, bool nonTargetPlatform = false)
+        public void Add(BoardHit hit, bool platformScenery = false, bool nonTargetPlatform = false,
+            bool scarabHatch = false)
         {
             if (!hit.Valid) return;
             if (hit.Unit != 0)
@@ -64,8 +78,13 @@ namespace MechanicusVr.Core
                     if (!Platform.Valid || hit.Distance < Platform.Distance) Platform = hit;
                     return;
                 }
+                if (scarabHatch && (!hatch.Valid || hit.Distance < hatch.Distance)) hatch = hit;
                 if (FirstUnit == 0) FirstUnit = hit.Unit;
-                else if (FirstUnit != hit.Unit) OtherUnit = hit.Unit;
+                else if (FirstUnit != hit.Unit)
+                {
+                    if (OtherUnit != 0 && OtherUnit != hit.Unit) thirdUnit = true;
+                    OtherUnit = hit.Unit;
+                }
             }
             if (!Candidate.Valid || hit.Distance < Candidate.Distance) Candidate = hit;
         }
@@ -111,13 +130,19 @@ namespace MechanicusVr.Core
             out int x, out int y, Func<int, int, bool> blocked = null)
         {
             x = y = -1;
-            if (!aim.Valid) return false;
-            Vec3 pixel = view.Project(aim.Point);
+            return aim.Valid && Pixel(view,width,height,aim.Point,out x,out y) &&
+                aim.Matches(Target(view, width, height, x, y, blocked), maxError);
+        }
+
+        internal static bool Pixel(IBoardView view,int width,int height,Vec3 world,out int x,out int y)
+        {
+            x = y = -1;
+            Vec3 pixel = view.Project(world);
             if (!Finite(pixel) || pixel.Z <= 0 || pixel.X < 0 || pixel.X >= width ||
                 pixel.Y < 0 || pixel.Y >= height) return false;
             x = (int)Math.Floor(pixel.X + .5);
             y = height - 1 - (int)Math.Floor(pixel.Y + .5);
-            return aim.Matches(Target(view, width, height, x, y, blocked), maxError);
+            return PointerCursor.Inside(x,y,width,height);
         }
     }
 }

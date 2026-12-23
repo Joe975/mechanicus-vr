@@ -64,6 +64,76 @@ public sealed unsafe class InputSafetyTests
 
     XrInput Input() => new XrInput(api, 1, 2, _ => { });
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void TouchTriggerAndStickFollowTheirOwnAimAndGrip(int pressing)
+    {
+        // Distinct spaces and subactions matter even when the profiles match.
+        var spaces = new Dictionary<ulong, (int hand, string action)>();
+        int Hand(ulong path)
+        {
+            if (path == paths["/user/hand/left"]) return 0;
+            Assert.Equal(paths["/user/hand/right"],path);
+            return 1;
+        }
+        api.GetCurrentInteractionProfile = (_, _, state) =>
+        {
+            state->InteractionProfile = paths[XrBindings.Touch];
+            return 0;
+        };
+        api.CreateActionSpace = (_, info, space) =>
+        {
+            *space = (ulong)spaces.Count+1;
+            spaces.Add(*space,(Hand(info->SubactionPath),actions[info->Action]));
+            return 0;
+        };
+        api.LocateSpace = (space, _, _, loc) =>
+        {
+            var (hand,action) = spaces[space];
+            loc->LocationFlags = XrInput.TrackedPose;
+            loc->Pose = XrPosef.Identity;
+            loc->Pose.Px = (hand == 0 ? -1 : 1) * (action == XrBindings.Aim ? .2f : .3f);
+            return 0;
+        };
+        api.GetActionStateFloat = (_, info, state) =>
+        {
+            state->IsActive = 1;
+            state->CurrentState = Hand(info->SubactionPath) == pressing ? 1 : 0;
+            return 0;
+        };
+        api.GetActionStateVector2f = (_, info, state) =>
+        {
+            state->IsActive = 1;
+            state->X = Hand(info->SubactionPath) == 0 ? -1 : 1;
+            return 0;
+        };
+        var input = Input();
+        Assert.True(input.Sync());
+        var panel = new Surface(Vec3.Forward,Quat.Identity,1,1000,600);
+        var rays = new PanelHover.Ray[2];
+        var pixel = new int[2];
+        for (int i = 0; i < 2; i++)
+        {
+            var h = input.Read(i,1,2);
+            Assert.True(h.GripValid && h.AimValid);
+            Assert.Equal(i == 0 ? -.2f : .2f,h.AimPosition.X);
+            Assert.Equal(i == 0 ? -.3f : .3f,h.GripPosition.X);
+            Assert.Equal(i == 0 ? -1f : 1f,h.StickX);
+            Assert.All(new[] {h.Select,h.Squeeze,h.Confirm,h.Back,h.StickClick},
+                value => Assert.Equal(i == pressing ? 1f : 0f,value));
+            var trigger = new AnalogButton();
+            trigger.Update(true,0,default);
+            trigger.Update(h.Can(HandActions.Select),h.Select,default);
+            bool hit = panel.Hit(h.AimPosition,h.AimRotation * Vec3.Forward,out pixel[i],out _,out _);
+            rays[i] = new PanelHover.Ray(hit,trigger.Pressed);
+        }
+        int owner = 1-pressing;
+        owner = PanelHover.Choose(owner,false,false,rays[owner],rays[1-owner]);
+        Assert.Equal(pressing,owner);
+        Assert.Equal(pressing == 0 ? 300 : 700,pixel[owner]);
+    }
+
     [Fact]
     public void ReleaseAtOrAfterDeadlineIsOneHoldEvenWithoutIntermediateFrame()
     {

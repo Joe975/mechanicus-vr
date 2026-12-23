@@ -15,6 +15,10 @@ public class XrLayoutTests
     {
         Assert.True(IntPtr.Size == 8, "tests and the mod are x64");
         Assert.Equal(28, Size<XrPosef>());
+        Assert.Equal(32, Size<XrHapticActionInfo>());
+        Assert.Equal(32, Size<XrHapticVibration>());
+        Assert.Equal(16, Off<XrHapticVibration>("Duration"));
+        Assert.Equal(28, Off<XrHapticVibration>("Amplitude"));
         Assert.Equal(16, Size<XrFovf>());
         Assert.Equal(272, Size<XrApplicationInfo>());
         Assert.Equal(328, Size<XrInstanceCreateInfo>());

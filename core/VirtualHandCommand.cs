@@ -44,6 +44,7 @@ namespace MechanicusVr.Core
                     return n == 2 && Number(a[i], out StickX) && Math.Abs(StickX) <= 1 &&
                         Number(a[i + 1], out StickY) && Math.Abs(StickY) <= 1;
                 case "pose":
+                case "glove":
                     return n == 6 && Vector(a, i, out Position) && Vector(a, i + 3, out Direction);
                 case "recenter":
                     Button = "back";
@@ -61,6 +62,7 @@ namespace MechanicusVr.Core
                 case "back":
                 case "grip":
                 case "stickclick":
+                case "touch":
                     Button = Verb;
                     break;
                 default:

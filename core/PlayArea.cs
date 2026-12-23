@@ -3,24 +3,71 @@ using System.Collections.Generic;
 
 namespace MechanicusVr.Core
 {
-    // Union of walkable tile footprints in world XZ. The camera can move over
-    // a bridge without admitting all the empty space inside the room's AABB.
+    // Ground in world XZ plus short spans over obstacles. Do not admit all
+    // the empty space inside the room's bounding box on a narrow bridge.
     internal sealed class PlayArea
     {
-        struct Tile
+        internal struct Tile
         {
             public float Left, Right, Back, Front;
         }
 
         readonly List<Tile> tiles = new List<Tile>();
+        readonly List<Tile> spans = new List<Tile>();
         public int Count => tiles.Count;
         public float Margin = .5f;
+        float obstacleWidth = 4;
+        bool changed;
+        public float ObstacleWidth
+        {
+            get => obstacleWidth;
+            set { if (value != obstacleWidth) { obstacleWidth = value; changed = true; } }
+        }
 
         public void Add(bool walkable, float left, float right, float back, float front)
         {
             if (!walkable || !(left < right && back < front) ||
                 float.IsInfinity(right - left) || float.IsInfinity(front - back)) return;
             tiles.Add(new Tile { Left = left, Right = right, Back = back, Front = front });
+            changed = true;
+        }
+
+        // Only span gaps bounded by real floor in the same row or column.
+        // Never extend another span. Build once per grid or setting change.
+        void JoinRows(bool across)
+        {
+            tiles.Sort((a,b) => {
+                int row = across ? a.Back.CompareTo(b.Back) : a.Left.CompareTo(b.Left);
+                if (row != 0) return row;
+                return across ? a.Left.CompareTo(b.Left) : a.Back.CompareTo(b.Back);
+            });
+            for (int i = 1; i < tiles.Count; i++)
+            {
+                var a = tiles[i-1];
+                var b = tiles[i];
+                if (across && a.Back == b.Back && a.Right < b.Left && b.Left-a.Right <= obstacleWidth)
+                    spans.Add(new Tile { Left=a.Right, Right=b.Left, Back=a.Back, Front=Math.Min(a.Front,b.Front) });
+                if (!across && a.Left == b.Left && a.Front < b.Back && b.Back-a.Front <= obstacleWidth)
+                    spans.Add(new Tile { Left=a.Left, Right=Math.Min(a.Right,b.Right), Back=a.Front, Front=b.Back });
+            }
+        }
+
+        void RefreshSpans()
+        {
+            if (changed)
+            {
+                spans.Clear();
+                if (obstacleWidth > 0) { JoinRows(true); JoinRows(false); }
+                changed = false;
+            }
+        }
+
+        // Test observer gets copies of the exact rectangles used by Nearest.
+        internal IEnumerable<Tile> Bounds()
+        {
+            RefreshSpans();
+            foreach (var t in tiles) yield return t;
+            foreach (var t in spans) yield return t;
         }
 
         // Return a horizontal correction from point to the closest padded tile.
@@ -28,8 +75,10 @@ namespace MechanicusVr.Core
         {
             float best = float.PositiveInfinity;
             Vec3 result = Vec3.Zero;
-            foreach (var t in tiles)
+            RefreshSpans();
+            for (int i = 0; i < tiles.Count + spans.Count; i++)
             {
+                var t = i < tiles.Count ? tiles[i] : spans[i-tiles.Count];
                 float x = Tabletop.Clamp(point.X, t.Left - Margin, t.Right + Margin) - point.X;
                 float z = Tabletop.Clamp(point.Z, t.Back - Margin, t.Front + Margin) - point.Z;
                 float d = x*x + z*z;

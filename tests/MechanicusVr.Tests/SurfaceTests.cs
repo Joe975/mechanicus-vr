@@ -3,6 +3,15 @@ using MechanicusVr.Core;
 
 public class SurfaceTests
 {
+    [Fact]
+    public void FirstPlacementManualRecenterAndDistantMenuRescueStillWork()
+    {
+        Assert.True(Surface.CenterSeat(false,false,true,0,.8f));
+        Assert.True(Surface.CenterSeat(true,true,true,0,.8f));
+        Assert.True(Surface.CenterSeat(true,false,false,.81f,.8f));
+        Assert.False(Surface.CenterSeat(true,false,false,.8f,.8f));
+    }
+
     [Theory]
     [InlineData("UIEnd/BtnDelayTurn",false,true)]
     [InlineData("UIEnd/BtnDelayTurn",true,false)]

@@ -4,6 +4,9 @@ namespace MechanicusVr.Core
     public struct Surface
     {
         public const string Battle = "Dungeon/Engine3D/CameraContainer/Pivot/Shake/Main Camera";
+        public static bool CenterSeat(bool placed, bool manual, bool battle, float distance, float rescue) =>
+            !placed || manual || (!battle && distance > rescue);
+
         public static bool Table(string context, string camera, bool alreadyTable = false)
         {
             if (alreadyTable && camera == Battle && (context == "" || context == "GameContextDungeonTutorial"))

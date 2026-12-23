@@ -54,11 +54,13 @@ namespace MechanicusVr
             margin = config.Bind("LaserMouse", "EdgeMargin", 32, "Park centrally instead of restoring within this many pixels of an edge.");
         }
 
+        internal bool Idle => pointer.CanTransfer;
+        internal bool Armed(string context) => pointer.Armed(context) && CanEdgeHover;
         internal bool LeftHeld => pointer.LeftHeld;
         internal bool CanTransfer => pointer.CanTransfer && CanEdgeHover;
 
         public void Tick(bool active, int x, int y, bool pressed, bool back, float scroll, string context, float now,
-            string target = null, bool unplug = false)
+            string target = null, bool unplug = false, bool neutralMiss = false, int assistedUnit = 0)
         {
             if (!plugin.HooksAllowed) return;
             if (wheelProbe != null && wheelProbe.Sample(Time.frameCount,now,
@@ -95,7 +97,15 @@ namespace MechanicusVr
             bool rightHeld = Input.GetMouseButton(1);
             if (!active || (rightHeld && !pointer.RightHeld))
             {
-                pointer.Tick(false, x, y, pressed, back, scroll, context, now, 0, 0, false);
+                bool miss = neutralMiss && !active && !rightHeld && !Input.GetMouseButton(0);
+                pointer.Tick(false, x, y, pressed, back, scroll, context, now, 0, 0, false, neutralMiss:miss);
+                // Restoring a saved desktop pixel can point at a different tile.
+                // Keep a safe interior hover, but never leave edge scrolling active.
+                if (miss && cursor.Owned && PointerCursor.Interior(lastX,lastY,Screen.width,Screen.height,margin.Value))
+                {
+                    hovering = false;
+                    return;
+                }
                 // Give the game one Update to consume an interrupted drag's up
                 // before moving the desktop cursor to the parking position.
                 if (!Input.GetMouseButton(0) && !rightHeld) Park(initial);
@@ -112,8 +122,11 @@ namespace MechanicusVr
             pointer.WheelInterval = Setting(interval);
             pointer.UiScroll = uiScroll.Value;
             var m = Input.mousePosition;
-            pointer.Tick(true, x, y, pressed, back, scroll, context, now, m.x, Screen.height - m.y,
-                Input.GetMouseButton(0), target, unplug);
+            // BoardProjection.Target casts the integer pixel at height-1-y.
+            // Compare that exact sample for an assist. Preserve the ordinary UI convention.
+            float sampleY = assistedUnit != 0 ? Screen.height - 1 - m.y : Screen.height - m.y;
+            pointer.Tick(true, x, y, pressed, back, scroll, context, now, m.x, sampleY,
+                Input.GetMouseButton(0), target, unplug, assistedUnit:assistedUnit);
             if (pointer.Error != null) Error(pointer.Error);
         }
 
@@ -184,11 +197,14 @@ namespace MechanicusVr
         {
             if (!Win32.GetCursorPos(out var before) || !Target(x, y, out var p))
                 return Error("cursor target unavailable");
-            if ((p.X != before.X || p.Y != before.Y) && !Win32.SetCursorPos(p.X, p.Y))
+            bool set = p.X != before.X || p.Y != before.Y;
+            if (set && !Win32.SetCursorPos(p.X, p.Y))
                 return Error("SetCursorPos failed");
             if (own) cursor.Moved(before.X, before.Y, p.X, p.Y);
-            if (!Win32.GetCursorPos(out var actual) || actual.X != p.X || actual.Y != p.Y)
-                return Error("cursor clipped or moved");
+            bool read = Win32.GetCursorPos(out var actual);
+            if (!read || actual.X != p.X || actual.Y != p.Y)
+                return Error("cursor clipped or moved", PointerCursor.Miss(x, y, own, set, read,
+                    actual.X == before.X && actual.Y == before.Y));
             return true;
         }
 
@@ -397,15 +413,15 @@ namespace MechanicusVr
             return Error("PostMessage " + message + " failed " + Marshal.GetLastWin32Error());
         }
 
-        bool Error(string reason)
+        bool Error(string reason, JsonLine attempt = null)
         {
-            if (lastError != reason) Record("error", reason);
+            if (lastError != reason) Record("error", reason, attempt);
             lastError = reason;
             return false;
         }
 
         // A sample is Unity input, not evidence that the game acted on it.
-        void Record(string action, string error = null)
+        void Record(string action, string error = null, JsonLine attempt = null)
         {
             var m = Input.mousePosition;
             var line = new JsonLine().Str("kind", "laser-mouse").Str("event", action).Str("context", context)
@@ -414,6 +430,7 @@ namespace MechanicusVr
                 .Bool("escapeHeld", Input.GetKey(KeyCode.Escape))
                 .Bool("focused", Application.isFocused).Bool("foreground", Focused());
             if (error != null) line.Str("error", error);
+            if (attempt != null) line.Obj("attempt", attempt);
             if (action == "sample")
                 line.Num("wheel", Input.mouseScrollDelta.y)
                     .Bool("w", Input.GetKey(KeyCode.W)).Bool("a", Input.GetKey(KeyCode.A))

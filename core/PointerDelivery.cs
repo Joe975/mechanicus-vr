@@ -23,11 +23,15 @@ namespace MechanicusVr.Core
         Phase phase;
         string context;
         string pendingSlot;
+        int pendingUnit;
         bool active, armed, released, dragging, observed, backHeld, wheelArmed;
         PointerEvent? backUp;
         internal bool RightHeld => backUp == PointerEvent.RightUp;
         internal bool LeftHeld => phase == Phase.Down && !released;
         internal bool CanTransfer => phase == Phase.Hover && !backUp.HasValue;
+        // A press only counts after a released sample in the same context. Anything
+        // that presses on its own has to hover until this is true.
+        internal bool Armed(string current) => active && armed && context == current && CanTransfer;
         float started, backAt, nextWheel;
         int x, y;
 
@@ -44,7 +48,7 @@ namespace MechanicusVr.Core
 
         public void Tick(bool valid, int px, int py, bool pressed, bool back, float scroll,
             string current, float now, float unityX, float unityY, bool unityHeld,
-            string target = null, bool unplug = false)
+            string target = null, bool unplug = false, bool neutralMiss = false, int assistedUnit = 0)
         {
             Error = null;
             bool tap = back && !backHeld;
@@ -53,6 +57,13 @@ namespace MechanicusVr.Core
                 (!active && (phase == Phase.Down || backUp.HasValue)))
             {
                 Reset();
+                // A tracked miss with both hands released is a neutral sample.
+                // Allow the next fresh press, still subject to Unity pixel validation.
+                if (!valid && neutralMiss && !pressed && !back && CanTransfer)
+                {
+                    context = current;
+                    active = armed = true;
+                }
                 return;
             }
             if (active && context != current)
@@ -79,7 +90,7 @@ namespace MechanicusVr.Core
                 armed = !pressed;
                 return;
             }
-            if (!Mouse(px, py, pressed, now, unityX, unityY, unityHeld,target,unplug)) return;
+            if (!Mouse(px, py, pressed, now, unityX, unityY, unityHeld,target,unplug,assistedUnit)) return;
             if (!pressed && !unityHeld && phase == Phase.Hover && !backUp.HasValue)
                 Wheel(scroll, now, unityX, unityY);
         }
@@ -152,7 +163,7 @@ namespace MechanicusVr.Core
         }
 
         bool Mouse(int px, int py, bool pressed, float now, float unityX, float unityY, bool unityHeld,
-            string target, bool unplug)
+            string target, bool unplug, int assistedUnit)
         {
             // Both a physical drag and a release still in Unity's queue belong
             // at their original position. Neither authorises a new click.
@@ -186,9 +197,18 @@ namespace MechanicusVr.Core
                 {
                     phase = Phase.Pending;
                     pendingSlot = unplug ? target : null;
+                    pendingUnit = assistedUnit;
                     released = dragging = observed = false;
                     started = now;
                 }
+            }
+            // Revalidate the original native pixel until Unity sees the
+            // press. Never let delayed mouse input jump to another unit.
+            if (phase == Phase.Pending && pendingUnit != 0 &&
+                (pendingUnit != assistedUnit || px != x || py != y))
+            {
+                phase = Phase.Hover;
+                return false;
             }
             if (phase == Phase.Pending && pendingSlot != null &&
                 (target != pendingSlot || (pressed && !unplug)))
@@ -200,7 +220,7 @@ namespace MechanicusVr.Core
             if (phase == Phase.Down)
             {
                 observed |= unityHeld;
-                if (observed && !released)
+                if (observed && !released && pendingUnit == 0)
                 {
                     if (pressed && (Math.Abs(px - x) > DragPixels || Math.Abs(py - y) > DragPixels))
                         dragging = true;
@@ -222,7 +242,9 @@ namespace MechanicusVr.Core
                     Error = "target expired before down";
                     phase = Phase.Hover;
                 }
-                else if (!unityHeld && Math.Abs(unityX - x) <= Tolerance && Math.Abs(unityY - y) <= Tolerance)
+                else if (!unityHeld && (pendingUnit != 0
+                    ? unityX == x && unityY == y
+                    : Math.Abs(unityX - x) <= Tolerance && Math.Abs(unityY - y) <= Tolerance))
                 {
                     if (pendingSlot != null)
                     {

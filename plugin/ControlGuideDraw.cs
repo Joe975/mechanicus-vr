@@ -39,6 +39,7 @@ namespace MechanicusVr
 
         void GuideCard(GuideLayout layout, bool labels)
         {
+            if (settings != null) { SettingsCard(layout,labels); return; }
             var close = layout.Close;
             bool hover = guide.Frame.OverClose != 0;
             if (!labels)
@@ -48,15 +49,18 @@ namespace MechanicusVr
                 GuideBox(layout.Rect(44,28,1192,6),guideTeal);
                 GuideBox(layout.Rect(80,149,1120,2),guideLine);
                 GuideBox(layout.Rect(639,177,2,484),guideLine);
-                GuideBox(close, guide.Press != 0 ? guideGold : hover ? guideTeal : guideLine);
+                GuideBox(close, guide.Press != 0 && guide.Origin == GuideAction.Close ? guideGold : hover ? guideTeal : guideLine);
+                DrawGuideButton(layout.Settings,GuideAction.Settings,"Settings",false);
                 return;
             }
-            GuideText(layout.Rect(84,68,675,40),"VR CONTROLS",guideInk);
+            GuideText(layout.Rect(84,68,575,40),"VR CONTROLS",guideInk);
+            DrawGuideButton(layout.Settings,GuideAction.Settings,"Settings",true);
+            GuideText(layout.Rect(84,118,1100,20),"Battle tabs   Hold trigger or grip to move   Both hands resize   Tap trigger to pin   Hold Reset to restore",guideTeal);
             GuideText(layout.Rect(994,72,186,34),"Close",hover ? guidePaper : guideInk,true);
 
             void Row(float x, int row, string label, string action)
             {
-                float y = 222 + row*91;
+                float y = 222 + row*75;
                 GuideText(layout.Rect(x,y,520,23),label,guideTeal);
                 GuideText(layout.Rect(x,y+34,520,23),action,guideInk);
             }
@@ -73,6 +77,7 @@ namespace MechanicusVr
             Row(680,2,"Both grips","Spread to resize   Twist to turn");
             Row(680,3,"A or X","Confirm action   Unplug in Ark");
             Row(680,4,"End Turn","Hold trigger until the bar fills");
+            Row(680,5,"Grip on a character","Lift to inspect   Set down to move");
         }
 
         void GuideReminder(GuideLayout layout, bool labels)
@@ -85,7 +90,7 @@ namespace MechanicusVr
                 GuideBox(new GuideRect(r.X,r.Y,5*s,r.H),guideTeal);
                 return;
             }
-            GuideText(new GuideRect(r.X+22*s,r.Y+12*s,296*s,20*s),"VR CONTROLS",guideTeal);
+            GuideText(new GuideRect(r.X+22*s,r.Y+12*s,296*s,20*s),"VR Guide + Settings",guideTeal);
             GuideText(new GuideRect(r.X+22*s,r.Y+44*s,296*s,22*s),"Click left stick",guideInk);
         }
 

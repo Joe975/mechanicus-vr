@@ -57,27 +57,58 @@ try {
     Check ($spec.Arguments -eq '-screen-fullscreen 0 -screen-width 1280 -screen-height 720') 'tested arguments'
     Check ($spec.EnvironmentVariables['SteamAppId'] -eq '673880' -and $spec.EnvironmentVariables['SteamGameId'] -eq '673880') 'Steam environment'
     Check (!$spec.EnvironmentVariables.ContainsKey('MECHVR_RUN_DIR')) 'no driver'
-    $options=[pscustomobject]@{turn='Snap';view='Standard'}
-    Write-PlayerConfig $state $release $options
+    Write-PlayerConfig $state $release
     $cfg=Join-Path $dest $ModConfig
     $text=[IO.File]::ReadAllText($cfg)
     Check ($text.Contains('HeadPath = None') -and $text.Contains('VirtualHands = false')) 'physical controls'
-    Check ($text.Contains('HeightMetres = 0.45') -and $text.Contains('HudPitch = 19')) 'original seat'
-    Set-BepInExSettings $cfg @('Panel.AnchorScale=1.1','Seated.TravelMetresPerSecond=0.4')
+    Check ($text.Contains('HudDistance = 0.96') -and $text.Contains('HudPitch = 19')) 'default HUD'
+    $layout='v1|EndTurn,View,0.4,0,1,0,0,0,1,1|Skills,World,0,0,1,0,0,0,1,1.25'
+    Set-BepInExSettings $cfg @('Panel.AnchorScale=1.1','Seated.TravelMetresPerSecond=0.4',"BattlePanels.Layout=$layout")
     Put "$dest\notes.txt" 'keep me'
     Put "$dest\$PluginFile" 'wrong build'
     Check (!(Test-CurrentCopy $dest $root $release)) 'changed plugin'
     Install-VrCopy $root $state $App $zip $release
     $release.settings.'Panel.AnchorScale'='0.85'
     $release.settings.'Panel.MoveLift'='0.03'
-    $options.view='Raised'
-    $options.turn='Smooth'
-    Write-PlayerConfig $state $release $options
+    Write-PlayerConfig $state $release
     $text=[IO.File]::ReadAllText($cfg)
     Check ($text.Contains('AnchorScale = 1.1') -and $text.Contains('TravelMetresPerSecond = 0.4')) 'player settings survive'
+    Check ($text.Contains("Layout = $layout")) 'battle panels survive update and seat change'
     Check ($text.Contains('MoveLift = 0.03')) 'new default'
-    Check ($text.Contains('HeightMetres = 0.61') -and $text.Contains('ForwardMetres = 0.63') -and $text.Contains('HudPitch = 0')) 'raised preset'
-    Check ($text.Contains('SmoothTurn = true')) 'turn choice'
+    # What Save writes for Raised and Smooth turn on the headset card. Launching
+    # again, even twice, must not undo it.
+    $own=@('Seated.SmoothTurn=true','Seated.HeightMetres=0.61','Seated.ForwardMetres=0.63','Panel.HudPitch=0','Panel.HudDistance=1.2')
+    Set-BepInExSettings $cfg $own
+    foreach ($run in 1..2) {
+        Write-PlayerConfig $state $release
+        $text=[IO.File]::ReadAllText($cfg)
+        foreach ($s in $own) { Check ($text.Contains(($s -replace '^[^.]+\.','' -replace '=',' = '))) "headset setting $s survives launch $run" }
+    }
+    Set-BepInExSettings $cfg @('Panel.HudPitch=19','Panel.HudDistance=0.96')
+    Write-PlayerConfig $state $release
+    # A player updating from 0.0.2, whose launcher had written its Raised view.
+    $merge="$state\config\defaults.json"
+    $was=Get-Content $merge -Raw | ConvertFrom-Json
+    $was.'Panel.HudDistance'='1.2'
+    Put $merge ($was | ConvertTo-Json)
+    Set-BepInExSettings $cfg @('Panel.HudPitch=0','Panel.HudDistance=1.2')
+    foreach ($run in 1..2) {
+        Write-PlayerConfig $state $release
+        $text=[IO.File]::ReadAllText($cfg)
+        Check ($text.Contains('HudDistance = 1.2') -and $text.Contains('HudPitch = 0')) "old raised view survives launch $run"
+    }
+    # The mod writes every setting it knows with its built-in default. A setting
+    # added to the preset later must replace that, but not a player's own value.
+    [IO.File]::AppendAllText($cfg,"`n[Later]`n# Default value: false`nFresh = false`n`n# Default value: 1`nTuned = 3`n")
+    $release.settings | Add-Member -NotePropertyName 'Later.Fresh' -NotePropertyValue 'true'
+    $release.settings | Add-Member -NotePropertyName 'Later.Tuned' -NotePropertyValue '2'
+    Write-PlayerConfig $state $release
+    $text=[IO.File]::ReadAllText($cfg)
+    Check ($text.Contains('Fresh = true')) 'setting added to the preset replaces the built-in default'
+    Check ($text.Contains('Tuned = 3')) 'setting added to the preset keeps a player value'
+    Set-BepInExSettings $cfg @('Later.Fresh=false')
+    Write-PlayerConfig $state $release
+    Check ([IO.File]::ReadAllText($cfg).Contains('Fresh = false')) 'player can turn a preset setting back off'
     Check ((Get-ChildItem -Path "$state\previous-*\notes.txt").Count -eq 1) 'keep unknown files'
     Reject { Get-OwnedPath $dest '..\x' } 'path traversal'
     Reject { Get-OwnedPath $dest 'Mechanicus_Data\Managed\x.dll' } 'junction traversal'
@@ -85,6 +116,22 @@ try {
     Put "$base\saves\a\slot" 'slot'
     $backup=Backup-Saves "$base\saves" $state
     Check ([IO.File]::ReadAllText("$backup\a\slot") -eq 'slot') 'save backup'
+    $before=(Get-ChildItem "$state\backups").Count
+    $real=$release.pluginHash
+    $release.pluginHash='A'*64
+    foreach ($run in 1..2) { Backup-SavesOnce "$base\saves" $state $release; Start-Sleep -Milliseconds 5 }
+    Check ((Get-ChildItem "$state\backups").Count -eq $before+1) 'one backup per build'
+    $release.pluginHash='B'*64
+    Backup-SavesOnce "$base\saves" $state $release
+    Check ((Get-ChildItem "$state\backups").Count -eq $before+2) 'a new build with the same version backs up again'
+    $release.pluginHash=$real
+    $phase=Get-VrPhase @('hooks allowed') $false
+    Check ($phase.Text -like 'Mod loaded*' -and !$phase.Seen) 'phase before VR'
+    $phase=Get-VrPhase @('OpenXR session: eye 1','session state: Focused','noise') $false
+    Check ($phase.Text -like 'VR focused*' -and $phase.Seen) 'phase in VR'
+    Check (!(Get-VrPhase @('noise','[Error: something') $true).Text) 'an ordinary error in play says nothing'
+    Check ((Get-VrPhase @('VR off: render thread still submitting after 500 ms; restarting','OpenXR session closed (stall).') $true).Text -like '*Starting it again*') 'stall restart shown'
+    Check ((Get-VrPhase @('VR off: the OpenXR session ended (Exiting)') $true).Text -like 'VR has stopped*') 'VR stop shown'
     $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($DisplayKey)
     $k.SetValue('Other',42)
     $k.SetValue('Settings_Fullscreen_h2532838880',1)

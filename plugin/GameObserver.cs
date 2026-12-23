@@ -24,6 +24,7 @@ namespace MechanicusVr
         readonly string requestPath, outputPath;
         string lastRequest, lastError;
         float nextPoll;
+        BattleWatch battle = new BattleWatch();
 
         internal GameObserver(Plugin plugin, ConfigFile config)
         {
@@ -50,6 +51,21 @@ namespace MechanicusVr
                 float delay = interval.Value;
                 if (!(delay > 0) || float.IsInfinity(delay)) return;
                 nextPoll = now + delay;
+                // Keep unsolicited results in the probe. They must never
+                // displace an observe.request response in observations.jsonl.
+                if (battle.Active)
+                {
+                    try
+                    {
+                        var result = battle.Poll(SceneManager.GetActiveScene().name);
+                        if (result != null) plugin.Records.Write(result);
+                    }
+                    catch (Exception e)
+                    {
+                        battle = new BattleWatch();
+                        Warn(e);
+                    }
+                }
                 if (!File.Exists(requestPath)) return;
                 string request = File.ReadAllText(requestPath).Trim();
                 if (request == lastRequest || request.Length == 0) return;
@@ -62,9 +78,9 @@ namespace MechanicusVr
                     return;
                 }
                 var row = Header(request, now);
-                if (mode == "ui" || mode == "full" || mode == "grid")
+                if (mode == "ui" || mode == "full" || mode == "grid" || mode == "travel" || mode == "ark")
                 {
-                    try { new Snapshot(row,plugin.Xr?.Stereo).Read(mode); }
+                    try { new Snapshot(row,plugin.Xr?.Stereo, watch:battle).Read(mode); }
                     catch (Exception e) { row.Str("error", e.GetType().Name + ": " + e.Message); }
                 }
                 else if (mode == "resources")
@@ -74,7 +90,7 @@ namespace MechanicusVr
                     try { ResourceSample.Read(row); }
                     catch (Exception e) { row.Str("error", e.GetType().Name + ": " + e.Message); }
                 }
-                else row.Str("error", "Expected ui, full, grid, resources or visibility followed by a space and request id.");
+                else row.Str("error", "Expected ui, full, grid, travel, ark, resources or visibility followed by a space and request id.");
                 Write(row);
                 lastRequest = request;
             }
@@ -134,22 +150,32 @@ namespace MechanicusVr
 
             readonly StereoView stereo;
             readonly VisibilitySample visibility;
-            internal Snapshot(JsonLine row, StereoView stereo, VisibilitySample visibility = null)
+            readonly BattleWatch watch;
+            internal Snapshot(JsonLine row, StereoView stereo, VisibilitySample visibility = null,
+                BattleWatch watch = null)
             {
                 this.row = row;
                 this.stereo = stereo;
                 this.visibility = visibility;
+                this.watch = watch;
             }
 
+            bool travel;
             internal void Read(string mode)
             {
+                travel = mode == "travel";
+                if (travel) stereo?.ObserveTravel(row);
                 row.Int("width", width).Int("height", height).Str("scene", SceneManager.GetActiveScene().name);
                 try { Contexts(); } catch (Exception e) { Error("contexts", e); }
                 try { UI(); } catch (Exception e) { Error("ui", e); }
                 if (mode == "full" && SceneManager.GetActiveScene().name == "ArkGlobal")
                     try { ArkScan(); } catch (Exception e) { Error("ark scan", e); }
-                if (mode != "ui")
-                    try { World(mode == "grid"); } catch (Exception e) { Error("world", e); }
+                if (mode == "ark")
+                    try { ArkViewSample.Read(row); } catch (Exception e) { Error("ark views", e); }
+                else if (mode != "ui")
+                    try { World(mode == "grid" || travel); } catch (Exception e) { Error("world", e); }
+                if (mode == "grid" && stereo != null)
+                    try { stereo.SurfaceView.ObservePanels(row,stereo); } catch (Exception e) { Error("panels",e); }
                 row.Strs("errors", errors);
             }
 
@@ -342,7 +368,10 @@ namespace MechanicusVr
                                 Values(row, Static(t, "dungeonAwakeGauge"), "awakeValue");
                                 break;
                             case "BattleManager":
-                                row.Str("battle", (Field(Static(t, "battleData"), "state") as Enum)?.ToString())
+                                string state = watch == null
+                                    ? (Field(Static(t, "battleData"), "state") as Enum)?.ToString()
+                                    : watch.Sample(t, SceneManager.GetActiveScene().name, Time.frameCount);
+                                row.Str("battle", state)
                                     .Str("room", Name(Static(t, "room")));
                                 break;
                             case "UIArkMechRewardWindow":
@@ -435,6 +464,10 @@ namespace MechanicusVr
                 var entry = Stats(data).Int("id", unit.GetInstanceID()).Str("type", unit.GetType().Name)
                     .Str("player", Name(Field(unit, "player"))).Str("cell", Cell(cell))
                     .Obj("at", Target(unit.transform.position));
+                // A destination can be outside the native lens. Keep its ground
+                // coordinates separate from the list of clickable screen cells.
+                if (travel && Field(cell, "bounds") is Bounds ground)
+                    entry.Obj("ground", Local(new Vec3(ground.center.x, ground.center.y, ground.center.z)));
                 if (Field(node, "pivot") is Transform pivot && pivot) entry.Obj("pivot", Target(pivot.position));
                 visibility?.Unit(unit, entry);
                 units.Add(entry);
@@ -482,8 +515,9 @@ namespace MechanicusVr
                     var pixel = Pixel(p.x, p.y, p.z, width, height);
                     if (pixel != null)
                     {
-                        stereo?.Project(pixel,bounds.center);
+                        stereo?.ProjectCell(pixel,bounds.center);
                         visibility?.Tile(node, bounds);
+                        if (travel) pixel.Num("worldX", bounds.center.x).Num("worldZ", bounds.center.z);
                         cells.Add(pixel.Str("cell", Cell(node)).Num("worldY",bounds.center.y));
                     }
                 }

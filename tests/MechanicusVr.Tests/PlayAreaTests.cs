@@ -32,6 +32,59 @@ public class PlayAreaTests
         rig.Update(1, Vec3.Zero, Camera, Pivot, Units, head ?? Head, Face, hands, true, recenter, .015f, area: area);
 
     [Fact]
+    public void TurningAtBridgeEdgeDoesNotTranslateTheEyeOrShiftTheReturnLandmark()
+    {
+        // 20261221-185215-table-focused: three turns away and three back.
+        Step();
+        var eye = rig.ToWorld(Head);
+        var mark = rig.ToLocal(Pivot + Vec3.Right);
+        foreach (int direction in new[] { 1, -1 })
+            for (int i=0; i<3; ++i)
+            {
+                hands[1].StickX = direction;
+                Step();
+                Near.Eq(eye,rig.ToWorld(Head));
+                hands[1].StickX = 0;
+                Step();
+            }
+        Near.Eq(mark,rig.ToLocal(Pivot + Vec3.Right));
+        Near.Eq(Pivot,rig.BoardFocus);
+    }
+
+    [Fact]
+    public void TurningAndPushingTheTravelStickTogetherStillLimitsTranslation()
+    {
+        var single = new PlayArea { Margin=0 };
+        single.Add(true,-.01f,.01f,-.01f,.01f);
+        void Tick() => rig.Update(1,Vec3.Zero,Quat.Identity,Vec3.Zero,Units,Head,Face,hands,true,false,.02f,area:single);
+        Tick();
+        var eye = rig.ToWorld(Head);
+        hands[1].StickX = hands[0].StickX = 1;
+        Tick();
+        Assert.True(rig.Limited);
+        // Tangential sliding is allowed, but no more than a single step.
+        Assert.True((rig.ToWorld(Head)-eye).Length < .02f*rig.Settings.TravelMetresPerSecond*Units);
+    }
+
+    [Fact]
+    public void ContinuousStickTravelCrossesAnInteriorWallAndStopsAtTheFarEdge()
+    {
+        var room = new PlayArea { Margin = 0 };
+        room.Add(true,-1,1,-1,1);
+        room.Add(false,-1,1,1,4);
+        room.Add(true,-1,1,4,6);
+        void Tick() => rig.Update(1,Vec3.Zero,Quat.Identity,Vec3.Zero,Units,Head,Face,hands,true,false,.02f,area:room);
+        Tick();
+        hands[0].StickY = 1;
+        for (int i=0; i<40; ++i) { Tick(); Assert.False(rig.Limited); }
+        Assert.True(rig.BoardFocus.Z > 4);
+        for (int i=0; i<30; ++i) Tick();
+        Near.Eq(6,rig.BoardFocus.Z);
+        Assert.True(rig.Limited);
+        Near.Eq(Head,rig.ToLocal(rig.ToWorld(Head)));
+    }
+
+    [Fact]
     public void ForwardHoldCannotRunOffTheBridge()
     {
         // 20261221-001735-night-guard, frame 4127. Same pitch, incline,
@@ -133,7 +186,7 @@ public class PlayAreaTests
     [Fact]
     public void InvalidNodesAndHolesAreNotTheRoomAndMarginUpdatesLive()
     {
-        var footprint = new PlayArea { Margin = 0 };
+        var footprint = new PlayArea { Margin = 0, ObstacleWidth = 0 };
         footprint.Add(false, -8, 8, -8, 8);
         footprint.Add(true, float.NaN, 8, -8, 8);
         footprint.Add(true, 1, 1, 0, 2);
@@ -146,6 +199,23 @@ public class PlayAreaTests
         footprint.Margin = .5f;
         Near.Eq(-Vec3.Right, footprint.Correction(start, hole));
         Near.Eq(Vec3.Zero, footprint.Correction(start, new Vec3(2, 4, 0)));
+        footprint.ObstacleWidth = 4;
+        Near.Eq(Vec3.Zero, footprint.Correction(start,hole));
+        footprint.ObstacleWidth = 3;
+        Near.Eq(-Vec3.Right, footprint.Correction(start,hole));
+    }
+
+    [Fact]
+    public void GapsNeedOpposingFloorAndCannotExtendEachOther()
+    {
+        var room = new PlayArea { Margin = 0 };
+        room.Add(true,0,1,0,1);
+        room.Add(true,4,5,0,1);
+        room.Add(true,2,3,3,4);
+        var middle = new Vec3(2.5f,0,.5f);
+        Near.Eq(Vec3.Zero,room.Correction(Vec3.Zero,middle));
+        Near.Eq(-Vec3.Forward*.5f,room.Correction(middle,middle + Vec3.Forward));
+        Near.Eq(Vec3.Right,room.Correction(middle,-Vec3.Right));
     }
 
     [Fact]

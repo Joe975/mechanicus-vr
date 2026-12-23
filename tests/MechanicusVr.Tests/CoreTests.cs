@@ -27,6 +27,29 @@ public class GameBuildTests
 
 public class HoldToConfirmTests
 {
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(-1f)]
+    public void InvalidDurationCannotBypassTheGuardOrDisableIt(float duration)
+    {
+        var h = new HoldToConfirm { HoldSeconds = duration };
+        Assert.False(h.Update(true,true,.25f));
+        Assert.InRange(h.Progress,.33f,.34f);
+        Assert.True(h.Update(true,true,.5f));
+        Assert.Equal(1f,h.Progress);
+    }
+
+    [Fact]
+    public void CompletionStaysFullThroughALiveHoldDurationChange()
+    {
+        var h = new HoldToConfirm();
+        Assert.True(h.Update(true,true,.75f));
+        h.HoldSeconds = 2f;
+        Assert.False(h.Update(true,true,.1f));
+        Assert.Equal(1f,h.Progress);
+    }
+
     [Fact]
     public void FiresOnceAfterTheHoldOnTarget()
     {

@@ -12,11 +12,11 @@ namespace MechanicusVr.Core
         public void Label(int layer) => LabelLayers |= 1 << layer;
 
         // All labels must have been registered before visiting cameras.
-        public bool Camera(int mask)
+        public bool Camera(int mask, bool ownsPanel = false)
         {
             Count++;
             cameraLayers |= mask;
-            if ((mask & LabelLayers) == 0) return false;
+            if (!ownsPanel && (mask & LabelLayers) == 0) return false;
             Matching++;
             return true;
         }

@@ -116,6 +116,48 @@ public class VirtualHandTests
     }
 
     [Fact]
+    public void LosingSettingsCancelsQueuedClicksBeforeTheyCanReachMainMenu()
+    {
+        Append("L panel 1080 85 click @save\nwait 2\npanel 820 86 click @verify\n" +
+               "panel 489 174 click @controls\npanel 1150 267 click @temporary\nback @cancel\n");
+        Frame(0);
+        Frame(.1f);
+        Frame(.2f);
+        Assert.Equal(1,hands[0].Select);
+        script.Reset(overlayLost:true);
+        script.Reset();
+        for (int i=1; i<=20; i++)
+        {
+            Frame(i,(w,x,y) => throw new Exception("closed overlay target was resolved"));
+            Neutral();
+        }
+        Assert.Equal(6,log.FindAll(s => s.Contains("\"status\":\"failed\"")).Count);
+        Assert.DoesNotContain(log,s => s.Contains("\"status\":\"completed\""));
+        Append("panel 600 330 click @fresh\n");
+        Frame(21);
+        Frame(22);
+        Assert.Equal(1,hands[1].Select);
+        Frame(23);
+        Neutral();
+        Assert.Contains(log,s => s.Contains("@fresh") && s.Contains("\"ok\":true"));
+    }
+
+    [Fact]
+    public void OverlayLossDuringAWaitCannotResumeAPartialClick()
+    {
+        Append("wait 2 @delay\npanel 820 86 cli");
+        Frame(0);
+        Frame(.1f);
+        script.Reset(overlayLost:true);
+        Append("ck @stale\nL confirm down @fresh\n");
+        Frame(3);
+        Neutral();
+        Frame(4);
+        Assert.Equal(1,hands[0].Confirm);
+        Assert.DoesNotContain(log,s => s.Contains("@stale") && s.Contains("started"));
+    }
+
+    [Fact]
     public void FocusLossCancelsHoldOnceAndPreservesUnreadCommandsAndPartialTail()
     {
         Append("\uFEFF# test\r\nL grip down\r\nstick 1 0\nworld 12 24 hold 2 @drag\nconfirm down\nback do");
@@ -188,7 +230,7 @@ public class VirtualHandTests
         Append("pose .1 -.2 .3 0 0 -1\nselect .6\nL pose 0 0 0 0 2 0\nrelease\n");
         Frame(0);
         Frame(1);
-        Near.Eq(new Vec3(.1f, -.2f, .3f), hands[1].GripPosition);
+        Near.Eq(new Vec3(.1f, -.2f, .3f), hands[1].AimPosition);
         Hits(hands[1], new Vec3(.1f, -.2f, -.7f));
         Frame(2);
         Assert.Equal(.6f, hands[1].Select);

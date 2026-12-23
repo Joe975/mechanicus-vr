@@ -34,6 +34,7 @@ namespace MechanicusVr.Core
         public GuideRect Rect(float x, float y, float w, float h) =>
             new GuideRect(Width / 2f + (x-640)*Scale, Height / 2f + (y-360)*Scale, w*Scale, h*Scale);
         public GuideRect Close => Rect(974, 52, 226, 74);
+        public GuideRect Settings => Rect(692, 52, 256, 74);
         // Keep the entire hint above the panel, even on a narrow display.
         public GuideRect Hint(float gap) =>
             new GuideRect(Width - 352*Scale, -(gap+80)*Scale, 332*Scale, 80*Scale);
@@ -44,6 +45,9 @@ namespace MechanicusVr.Core
         public string Context;
         public GuideLayout Layout;
         public int Window, Tracked, Triggers, OverClose;
+        public GuideAction Left, Right;
+        public GuideAction Target(int hand) => (OverClose & hand) != 0 ? GuideAction.Close :
+            hand == 1 ? Left : hand == 2 ? Right : GuideAction.None;
         public bool Toggle, Back, Busy;
     }
 
@@ -67,6 +71,8 @@ namespace MechanicusVr.Core
         public bool Capturing => Visible || draining;
         public GuideFrame Frame { get; private set; }
         public int Press { get; private set; }
+        public GuideAction Origin { get; private set; }
+        public GuideAction Click { get; private set; }
         public string Reason { get; private set; }
         bool painted, draining;
         int previous;
@@ -78,6 +84,7 @@ namespace MechanicusVr.Core
             if (Visible) { draining = true; Reason = reason; }
             Hint = Visible = painted = false;
             previous = Press = 0;
+            Origin = Click = GuideAction.None;
             Frame = default;
         }
 
@@ -86,6 +93,7 @@ namespace MechanicusVr.Core
         // held control becomes a click, Back, grip or stick action on the menu.
         public bool Update(GuideFrame f)
         {
+            Click = GuideAction.None;
             GuideMenu menu = Menu(f.Context);
             bool ready = menu != GuideMenu.None && f.Window != 0 && f.Tracked != 0;
             bool idle = !f.Busy && !f.Back && f.Triggers == 0;
@@ -122,11 +130,19 @@ namespace MechanicusVr.Core
                 Frame = f;
                 if (f.Busy || f.Triggers == 3) Press = 0;
                 else if (previous == 0 && f.Triggers != 0)
-                    Press = f.Triggers & f.OverClose & f.Tracked;
+                {
+                    Origin = f.Target(f.Triggers & f.Tracked);
+                    Press = Origin == GuideAction.None ? 0 : f.Triggers;
+                }
                 else if (Press != 0)
                 {
-                    if ((Press & f.OverClose) == 0 || (f.Triggers != 0 && f.Triggers != Press)) Press = 0;
-                    else if (f.Triggers == 0) Reset("close");
+                    if (f.Target(Press) != Origin || (f.Triggers != 0 && f.Triggers != Press)) Press = 0;
+                    else if (f.Triggers == 0)
+                    {
+                        Press = 0;
+                        if (Origin == GuideAction.Close) Reset("close");
+                        else Click = Origin;
+                    }
                 }
                 previous = f.Triggers;
             }

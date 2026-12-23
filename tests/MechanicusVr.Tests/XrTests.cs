@@ -419,7 +419,9 @@ public class XrBindingTests
             foreach (var a in XrBindings.Actions)
                 for (int hand = 0; hand < 2; hand++)
                     Assert.NotNull(PathOf(profile, a.Name, hand));
-            Assert.All(list, b => Assert.Matches("^/user/hand/(left|right)/input/[a-z_]+(/[a-z]+)?$", b.Path));
+            Assert.All(list, b => Assert.Matches("^/user/hand/(left|right)/(input/[a-z_]+(/[a-z]+)?|output/haptic)$", b.Path));
+            // Only the vibration goes out, and only the vibration.
+            Assert.All(list, b => Assert.Equal(b.Action == XrBindings.Buzz, b.Path.EndsWith("/output/haptic")));
         }
     }
 

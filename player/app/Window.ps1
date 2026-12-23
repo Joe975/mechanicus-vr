@@ -54,16 +54,8 @@ $refresh=Add-Row Button 'Refresh' 569 179 106 32
 $buildText=Add-Row Label '' 206 242 456 46
 $installText=Add-Row Label '' 206 298 348 52
 $install=Add-Row Button 'Install' 569 291 106 32
-$null=Add-Row Label 'Seated view' 206 360 150
-$null=Add-Row Label 'Turning' 468 360 150
-$view=Add-Row ComboBox '' 206 387 242
-$turn=Add-Row ComboBox '' 468 387 205
-$view.DropDownStyle=$turn.DropDownStyle='DropDownList'
-$view.Items.AddRange(@('Standard','Raised','Custom'))
-$turn.Items.AddRange(@('Snap','Smooth'))
-$view.SelectedIndex=[Math]::Max(0,$view.Items.IndexOf([string]$saved.view))
-$turn.SelectedIndex=[Math]::Max(0,$turn.Items.IndexOf([string]$saved.turn))
-$null=Add-Row Label 'Hold B or Y to recenter. Click the left stick on the main menu for controls. Keep the game window in front. Use Raised if the deployment bar covers your units.' 28 435 644 49
+$null=Add-Row Label 'Set your view, turning and HUD in the headset. On the main menu click the left stick, then choose Settings. Choose Raised there if the deployment bar covers your units.' 206 362 466 68
+$null=Add-Row Label 'Hold B or Y to recenter. Keep the game window in front.' 28 445 644 30
 $play=Add-Row Button 'Play in VR' 30 498 218 45
 $play.BackColor=[Drawing.Color]::FromArgb(24,92,81)
 $play.ForeColor=[Drawing.Color]::White
@@ -74,7 +66,7 @@ $uninstall=Add-Row Button 'Uninstall' 545 498 130 45
 $status=Add-Row Label 'Start Steam and SteamVR before playing.' 28 565 645 64
 function Save-Options {
     [void][IO.Directory]::CreateDirectory($State)
-    $options=[ordered]@{root=$script:source; view=$view.SelectedItem; turn=$turn.SelectedItem}
+    $options=[ordered]@{root=$script:source}
     [IO.File]::WriteAllText($prefs,($options | ConvertTo-Json))
 }
 function Update-Steps {
@@ -152,7 +144,7 @@ $play.Add_Click({
         [IO.File]::WriteAllText("$State\phase.txt",'Checking files...')
         $params=@('-STA','-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"'+$PSScriptRoot+'\Play.ps1"'),'-State',('"'+$State+'"'))
         $script:worker=Start-Process -FilePath "$PSHOME\powershell.exe" -WindowStyle Hidden -ArgumentList $params -RedirectStandardError "$State\error.txt" -PassThru
-        foreach ($b in @($play,$install,$uninstall,$change,$refresh,$view,$turn)) { $b.Enabled=$false }
+        foreach ($b in @($play,$install,$uninstall,$change,$refresh)) { $b.Enabled=$false }
         $timer.Start()
     } catch { $status.Text=$_.Exception.Message }
 })
@@ -160,7 +152,7 @@ $timer.Add_Tick({
     $status.Text=Get-Content -LiteralPath "$State\phase.txt" -Raw -ErrorAction SilentlyContinue
     if ($script:worker.HasExited) {
         $timer.Stop()
-        foreach ($b in @($change,$refresh,$view,$turn)) { $b.Enabled=$true }
+        foreach ($b in @($change,$refresh)) { $b.Enabled=$true }
         if ((Get-Item -LiteralPath "$State\error.txt").Length) { $status.Text="Launcher error. See $State\error.txt" }
         Update-Steps
     }
@@ -181,7 +173,7 @@ if ($Smoke) {
         $bitmap.Dispose()
         $window.Hide()
     }
-    "build=$($buildText.Text) $($runtimeText.Text) install=$($install.Enabled) play=$($play.Enabled) $($view.SelectedItem) $($turn.SelectedItem)"
+    "build=$($buildText.Text) $($runtimeText.Text) install=$($install.Enabled) play=$($play.Enabled)"
 } else { [void]$window.ShowDialog() }
 $timer.Dispose()
 $window.Dispose()

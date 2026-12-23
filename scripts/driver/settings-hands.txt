@@ -1,0 +1,38 @@
+# Append to hands.txt once Main Menu is ready, 1280x720, Guide.Scale 1.
+# Keep the guide up during the still and moving stereo checks.
+panel 640 360
+wait 1
+L stickclick @guide
+wait 0.6
+panel 820 86 click @settings
+wait 0.5
+panel 210 486 click @steep
+panel 1150 529 click @larger
+panel 689 91
+wait 52
+panel 210 618 click @undo
+panel 820 174 click @hud
+panel 1150 267 click @label
+panel 1030 616 click @reset
+panel 860 86 click @discard
+wait 0.4
+L panel 820 86 click @reopen
+L panel 489 174 click @controls
+L panel 1150 267 click @steadier
+L panel 1030 354 click @tile
+L panel 1060 174 click @hands
+L panel 1030 267 click @gloves
+L panel 1150 616 click @dot
+L panel 210 174 click @view
+L panel 1150 267 click @tilt
+wait 0.5
+L panel 1080 85 click @save
+wait 2
+panel 820 86 click @verify
+wait 3
+panel 489 174 click @readback
+wait 3
+panel 1150 267 click @temporary
+back @cancel
+wait 1
+release

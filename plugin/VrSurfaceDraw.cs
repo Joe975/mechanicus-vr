@@ -65,8 +65,13 @@ namespace MechanicusVr
                     hud.Create();
                 }
                 var cameras = Camera.allCameras;
+                var aim = beam[owner];
+                var cursor = UnityEngine.Input.mousePosition;
+                panels.HoverPoint = BattleLayout.DetailPoint(aim.Valid && aim.Target == "table",
+                    aim.X,aim.Y,Mathf.FloorToInt(cursor.x),h-1-Mathf.FloorToInt(cursor.y),C(rig.ToLocal(V(aim.World))));
                 Array.Sort(cameras,(a,b)=>a.depth.CompareTo(b.depth));
-                hasHud = anchored.Capture(camera,renderHead,panel,hud,cameras) || RenderHud(hud,cameras,plugin.Growth);
+                anchored.InHand = Held.Count > 0 && piece ? piece.transform : null;
+                hasHud = anchored.Capture(camera,renderHead,nativePanel,hud,cameras) || RenderHud(hud,cameras,plugin.Growth);
             }
             finally { RenderTexture.active = old; }
         }
@@ -98,8 +103,26 @@ namespace MechanicusVr
             return rendered;
         }
 
+        // Setting GL.modelview leaves only Unity's depth flip in the view and puts
+        // the rest where DrawMeshNow writes its own matrix. Every mesh drawn here
+        // needs this in front of that matrix, or it follows the head.
+        Matrix4x4 eyeView = Matrix4x4.identity;
+
+        // Where the gloves and the lit piece should appear, for scripts/overlay_check.py.
+        public void TraceOverlay(string name,int eye,Matrix4x4 projection,Matrix4x4 view)
+        {
+            var row = new JsonLine().Str("kind","overlay-eye").Str("snapshot",name).Str("eye",eye == 0 ? "left" : "right");
+            var clip = projection*view;
+            for (int h=0; h<2; h++)
+                if (Table && showHands.Value && pointers[h].Active && pointers[h].GripValid)
+                    row.Str(h == 0 ? "leftHand" : "rightHand",clip.MultiplyPoint(V(pointers[h].HandPosition)).ToString("F4"));
+            if (Table && glow.Count > 0) row.Str("glow",(clip*Seat).MultiplyPoint(glow.Centre).ToString("F4"));
+            plugin.Records.Write(row);
+        }
+
         public void Draw(RenderTexture target, Matrix4x4 projection, Matrix4x4 view, Vec3 eye)
         {
+            eyeView = Matrix4x4.Scale(new Vector3(1,1,-1))*view;
             if (draw == null)
             {
                 draw = new Material(Canvas.GetDefaultCanvasMaterial());
@@ -115,6 +138,9 @@ namespace MechanicusVr
                 GL.Clear(true,!Table,new Color(.006f,.009f,.012f,1));
                 GL.LoadProjectionMatrix(projection);
                 GL.modelview = view;
+                if (Table) DrawGlow();
+                if (Table && showHands.Value) DrawGloves(false);
+                if (Table) DrawTurnMarker();
                 if (Table && hasHud) anchored.Draw(draw,flipHud.Value,projection,view,panel);
                 if (!Table || hasHud)
                 {
@@ -127,8 +153,18 @@ namespace MechanicusVr
                     Quad(panel.At(0,0),panel.At(1,0),panel.At(1,1),panel.At(0,1),flip);
                     GL.End();
                 }
+                if (moveDisc.Visible && !Table && Overview && plugin.LiveContext == ActionConfirm.Move)
+                    DrawMoveDisc();
+                if (TabsVisible) DrawPanelTabs(false);
+                if (Table && hasHud) DrawConsole(eye);
+                if (TabsVisible) DrawPanelTabs(true);
+                // A hand reaching over the console is in front of it.
+                if (Table && showHands.Value) DrawGloves(true);
+                DrawSkipHint();
                 DrawKeyboard();
                 DrawGuide();
+                DrawAimCue(aimCue,beam[owner].End);
+                DrawAimCue(pickupCue,pickupSpot);
                 if (!beam[0].Visible && !beam[1].Visible) return;
                 draw.mainTexture = Texture2D.whiteTexture;
                 if (!draw.SetPass(0)) throw new InvalidOperationException("laser pass unavailable");
@@ -138,20 +174,28 @@ namespace MechanicusVr
                     var b = beam[h];
                     if (!b.Visible) continue;
                     Color color = h == 0 ? new Color(.18f,.85f,1,1) : new Color(1,.48f,.06f,1);
-                    if (!b.Valid) color.a = .28f;
+                    if (b.Blocked) color = guideGold;
+                    else if (!b.Valid && !b.Tab) color.a = .28f;
                     if (pressed && h == owner) color = Color.white;
                     Vec3 z = (b.End-eye).Normalized;
                     Vec3 tangent = Vec3.Cross(b.End-b.Start,z).Normalized*thickness.Value;
                     GL.Color(color);
                     Quad(b.Start-tangent,b.Start+tangent,b.End+tangent,b.End-tangent,false);
-                    if (!b.Valid) continue;
-                    Vec3 right = Vec3.Cross(Vec3.Up,z).Normalized * (dot.Value*(b.End-eye).Length);
+                    if (!b.Valid && !b.Tab && !b.Blocked) continue;
+                    Vec3 right = Vec3.Cross(Vec3.Up,z).Normalized * ((settings?.Dot ?? dot.Value)*(b.End-eye).Length);
                     Vec3 up = Vec3.Cross(z,right);
+                    if (b.Blocked)
+                    {
+                        GL.Color(guideGold);
+                        Quad(b.End-up-right,b.End+up+right,b.End+up+right*1.6f,b.End-up-right*.4f,false);
+                        Quad(b.End-up+right,b.End+up-right,b.End+up-right*1.6f,b.End-up+right*.4f,false);
+                        continue;
+                    }
                     GL.Color(Color.black);
                     Quad(b.End-up,b.End+right,b.End+up,b.End-right,false);
                     GL.Color(color);
                     Quad(b.End-up*.72f,b.End+right*.72f,b.End+up*.72f,b.End-right*.72f,false);
-                    if (b.EndTurn && h == owner)
+                    if (b.EndTurn && h == owner && aimCue.Hold == HoldPrompt.None)
                     {
                         var start = b.End + up * 2 - right * 4;
                         var length = right * 8;
@@ -182,6 +226,8 @@ namespace MechanicusVr
 
         public void Dispose()
         {
+            Canvas.willRenderCanvases -= FitEquipment;
+            fitting = false;
             ResetInput();
             DisposeKeyboard();
             anchored.Dispose();
@@ -190,6 +236,10 @@ namespace MechanicusVr
             desktop?.Dispose();
             if (hud != null) { hud.Release(); UnityEngine.Object.Destroy(hud); }
             if (draw != null) UnityEngine.Object.Destroy(draw);
+            Held.Clear();
+            glow.Dispose();
+            DisposeGloves();
+            keySound.Dispose();
             desktop = null;
             hud = null;
             draw = null;

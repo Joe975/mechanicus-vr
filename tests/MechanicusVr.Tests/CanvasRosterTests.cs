@@ -25,6 +25,16 @@ public class CanvasRosterTests
     }
 
     [Fact]
+    public void TutorialLivesOnAnotherRootAndAmbiguousTransitionsStayNative()
+    {
+        Item battle = new Item(), loading = new Item(), tutorial = new Item(), incoming = new Item();
+        var roots = new[] { battle, loading, tutorial, incoming };
+        Assert.Same(tutorial, CanvasRoster<Item>.Unique(roots, r => r == tutorial));
+        Assert.Null(CanvasRoster<Item>.Unique(roots, r => r == tutorial || r == incoming));
+        Assert.Null(CanvasRoster<Item>.Unique(roots, r => false));
+    }
+
+    [Fact]
     public void CannotBorrowTheAnchorFromAnOldScan()
     {
         var r = Make();

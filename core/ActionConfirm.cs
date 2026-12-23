@@ -6,7 +6,7 @@ namespace MechanicusVr.Core
     // Never promote a rejected press when the ray passes over another control.
     public static class ActionConfirm
     {
-        const string Move = "GameContextBattleControlMe GameContextBattleConfirmMove";
+        internal const string Move = "GameContextBattleControlMe GameContextBattleConfirmMove";
         const string MoveGroup = "UI/Canvas/Shaker/HUDContainerBattle/HUDMoveValidation(Clone)";
         const string MoveButton = "/Pivot/BtnValidate";
         const string Use = "UI/Canvas/Shaker/Battle/UIBottomBar/SkillBarContainer/UISkills/Pivot/" +

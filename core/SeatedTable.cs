@@ -11,7 +11,7 @@ namespace MechanicusVr.Core
         readonly AnalogButton leftGrip = new AnalogButton(), rightGrip = new AnalogButton();
         readonly SnapTurn snap = new SnapTurn();
         bool leftReady, rightReady, placed;
-        int sourceId;
+        int sourceId, battleId;
         Vec3 pivot, seat, forward, origin, anchor;
         Quat trackingToFloor = Quat.Identity, sourceHeading = Quat.Identity, seatHeading = Quat.Identity;
         float units = 1;
@@ -43,20 +43,27 @@ namespace MechanicusVr.Core
             Release();
         }
 
-        public bool NeedsPlacement(int source, bool recenter) => !placed || source != sourceId || recenter;
+        // A missing camera or a panel can interrupt a grab. Keep placement
+        // across camera swaps until the next battle or deliberate recenter.
+        public void Suspend() => Release();
+
+        public bool NeedsPlacement(int source, bool recenter, int battle = 0) =>
+            !placed || recenter || battle != battleId || (battle == 0 && source != sourceId);
 
         // True on placement, so the caller can record the actual eye and focus positions.
         public bool Update(int source, Vec3 camera, Quat cameraRotation, Vec3? focus, float unitsPerMetre,
             Vec3 head, Quat rotation, HandSample[] hands, bool controlsActive, bool recenter, float dt, bool scaleChanged = false,
-            PlayArea area = null)
+            PlayArea area = null, int battle = 0)
         {
             var s = Settings;
-            bool place = NeedsPlacement(source, recenter);
+            bool place = NeedsPlacement(source, recenter, battle);
+            if (!place && source != sourceId) Suspend();
+            sourceId = source;
             var before = BoardFocus;
             if (place)
             {
                 Reset();
-                sourceId = source;
+                battleId = battle;
                 placed = true;
                 seat = head;
                 seatHeading = Heading(rotation);
@@ -81,7 +88,7 @@ namespace MechanicusVr.Core
             if (!controlsActive || hands == null)
                 Release();
             else
-                Move(head, rotation, hands, dt);
+                Move(head, rotation, hands, dt, ref before);
 
             // Commit only the permitted displacement. Rebase the common map so
             // grip anchors, both eyes and the inverse laser see the same limit.
@@ -136,7 +143,7 @@ namespace MechanicusVr.Core
             return valid || !button.Released;
         }
 
-        void Move(Vec3 head, Quat rotation, HandSample[] hands, float dt)
+        void Move(Vec3 head, Quat rotation, HandSample[] hands, float dt, ref Vec3 before)
         {
             var s = Settings;
             var left = hands.Length > 0 ? hands[0] : default;
@@ -161,7 +168,7 @@ namespace MechanicusVr.Core
             else
             {
                 table.Release();
-                MoveSticks(head, rotation, left, right, Positive(dt) ? Math.Min(dt, s.MaxStepSeconds) : 0);
+                MoveSticks(head, rotation, left, right, Positive(dt) ? Math.Min(dt, s.MaxStepSeconds) : 0, ref before);
             }
         }
 
@@ -180,7 +187,7 @@ namespace MechanicusVr.Core
             return ready;
         }
 
-        void MoveSticks(Vec3 head, Quat rotation, HandSample left, HandSample right, float dt)
+        void MoveSticks(Vec3 head, Quat rotation, HandSample left, HandSample right, float dt, ref Vec3 before)
         {
             var s = Settings;
             ReadStick(left, ref leftReady, out float x, out float z);
@@ -190,7 +197,13 @@ namespace MechanicusVr.Core
             // Passing through the lift axis while deflected is not a return to neutral.
             int step = snap.Update(valid && Math.Abs(lift) < s.SnapRelease, turn, s.SnapPress, s.SnapRelease);
             float degrees = s.SmoothTurn ? turn * s.TurnDegreesPerSecond * dt : step * s.SnapDegrees;
-            if (degrees != 0) table.Snap(Floor(head), Vec3.Up, degrees * (float)(Math.PI / 180));
+            if (degrees != 0)
+            {
+                table.Snap(Floor(head), Vec3.Up, degrees * (float)(Math.PI / 180));
+                // The view centre sweeps an arc around a stationary head.
+                // Only constrain actual travel applied after the turn.
+                before = BoardFocus;
+            }
             if (x != 0 || z != 0 || lift != 0)
             {
                 Vec3 travel = Heading(trackingToFloor * rotation) * new Vec3(x, 0, z) * s.TravelMetresPerSecond;

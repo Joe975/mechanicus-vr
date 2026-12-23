@@ -11,7 +11,7 @@ namespace MechanicusVr.Xr
     {
         public const int ExtensionProperties = 2, InstanceCreateInfo = 3, SystemGetInfo = 4, SystemProperties = 5,
             ViewLocateInfo = 6, View = 7, SessionCreateInfo = 8, SwapchainCreateInfo = 9, SessionBeginInfo = 10,
-            ViewState = 11, FrameEndInfo = 12, EventDataBuffer = 16, EventDataInstanceLossPending = 17,
+            ViewState = 11, FrameEndInfo = 12, HapticVibration = 13, EventDataBuffer = 16, EventDataInstanceLossPending = 17,
             EventDataSessionStateChanged = 18, ActionStateFloat = 24, ActionStateVector2f = 25, ActionStatePose = 27,
             ActionSetCreateInfo = 28, ActionCreateInfo = 29, InstanceProperties = 32, FrameWaitInfo = 33,
             CompositionLayerProjection = 35, ReferenceSpaceCreateInfo = 37, ActionSpaceCreateInfo = 38,
@@ -19,7 +19,7 @@ namespace MechanicusVr.Xr
             CompositionLayerProjectionView = 48, InteractionProfileSuggestedBinding = 51,
             EventDataInteractionProfileChanged = 52, InteractionProfileState = 53,
             SwapchainImageAcquireInfo = 55, SwapchainImageWaitInfo = 56, SwapchainImageReleaseInfo = 57,
-            ActionStateGetInfo = 58, SessionActionSetsAttachInfo = 60, ActionsSyncInfo = 61,
+            ActionStateGetInfo = 58, HapticActionInfo = 59, SessionActionSetsAttachInfo = 60, ActionsSyncInfo = 61,
             GraphicsBindingD3D11 = 1000027000, SwapchainImageD3D11 = 1000027001, GraphicsRequirementsD3D11 = 1000027002;
 
         public const int FormFactorHmd = 1, ViewConfigStereo = 2, ReferenceSpaceView = 1, ReferenceSpaceLocal = 2,
@@ -227,6 +227,12 @@ namespace MechanicusVr.Xr
     internal struct XrActionStateGetInfo { public int Type; public IntPtr Next; public ulong Action, SubactionPath; }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct XrHapticActionInfo { public int Type; public IntPtr Next; public ulong Action, SubactionPath; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct XrHapticVibration { public int Type; public IntPtr Next; public long Duration; public float Frequency, Amplitude; }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct XrActionStatePose { public int Type; public IntPtr Next; public uint IsActive; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -292,6 +298,7 @@ namespace MechanicusVr.Xr
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnGetActionStatePose(ulong session, XrActionStateGetInfo* info, XrActionStatePose* state);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnGetActionStateFloat(ulong session, XrActionStateGetInfo* info, XrActionStateFloat* state);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnGetActionStateVector2f(ulong session, XrActionStateGetInfo* info, XrActionStateVector2f* state);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnApplyHapticFeedback(ulong session, XrHapticActionInfo* info, XrHapticVibration* vibration);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnCreateActionSpace(ulong session, XrActionSpaceCreateInfo* info, ulong* space);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnLocateSpace(ulong space, ulong baseSpace, long time, XrSpaceLocation* location);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal unsafe delegate int PfnGetCurrentInteractionProfile(ulong session, ulong topLevelUserPath, XrInteractionProfileState* state);
@@ -346,6 +353,8 @@ namespace MechanicusVr.Xr
         public string InputError { get; private set; }
         public PfnGetActionStateVector2f GetActionStateVector2f;
         public PfnCreateActionSpace CreateActionSpace;
+        // Null when the runtime has none. Input works without it.
+        public PfnApplyHapticFeedback ApplyHapticFeedback;
         public PfnLocateSpace LocateSpace;
         public PfnGetCurrentInteractionProfile GetCurrentInteractionProfile;
 
@@ -416,6 +425,8 @@ namespace MechanicusVr.Xr
             CreateActionSpace = Proc<PfnCreateActionSpace>(i, "xrCreateActionSpace");
             LocateSpace = Proc<PfnLocateSpace>(i, "xrLocateSpace");
             GetCurrentInteractionProfile = Proc<PfnGetCurrentInteractionProfile>(i, "xrGetCurrentInteractionProfile");
+            try { ApplyHapticFeedback = Proc<PfnApplyHapticFeedback>(i, "xrApplyHapticFeedback"); }
+            catch (XrException) { }
         }
 
         public static int Check(int result, string call)

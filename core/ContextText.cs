@@ -14,6 +14,10 @@ namespace MechanicusVr.Core
         string panel, table;
         bool cached;
         public string Current { get; private set; } = "";
+        // What the player is doing, for choosing controls and hints. Picking a
+        // second destination stacks another ConfirmMove on the first. It is
+        // still one pending move. ForInput keeps the raw names for the gate.
+        public string Live { get; private set; } = "";
 
         public void Read(object system, List<FieldInfo> fields, bool reuse)
         {
@@ -33,6 +37,7 @@ namespace MechanicusVr.Core
                 cached = false;
                 Current = system == null ? "" : Original(system, fields);
             }
+            Live = OneMove(Current);
             panel = table = null;
         }
 
@@ -62,6 +67,20 @@ namespace MechanicusVr.Core
             for (int i = 0; i < scratch.Count; i++)
                 if (previous[i] != scratch[i]) return false;
             return true;
+        }
+
+        internal static string OneMove(string text)
+        {
+            const string move = "GameContextBattleConfirmMove";
+            if (text.IndexOf(move + " " + move, StringComparison.Ordinal) < 0) return text;
+            var result = new StringBuilder();
+            string last = null;
+            foreach (string name in text.Split(' '))
+            {
+                if (name != move || last != move) Append(result, name);
+                last = name;
+            }
+            return result.ToString();
         }
 
         static string Original(object system, List<FieldInfo> fields)

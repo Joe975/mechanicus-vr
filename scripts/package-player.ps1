@@ -3,6 +3,9 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 . "$repo\player\app\Setup.ps1"
 $release=Get-Content "$repo\player\app\launch.json" -Raw | ConvertFrom-Json
+# The mod reports this version in its log and reports. It must match the package.
+$source=[IO.File]::ReadAllText("$repo\plugin\Plugin.cs")
+if ($source -notmatch 'const string Version = "([^"]+)"' -or $Matches[1] -ne $release.version) { throw 'Plugin.cs and launch.json have different versions.' }
 $name="MechanicusVR-$($release.version)"
 $top=Join-Path $Destination $name
 if (Test-Path -LiteralPath $Destination) { throw 'Use a fresh package destination.' }

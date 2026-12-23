@@ -11,6 +11,7 @@ namespace MechanicusVr
     internal sealed partial class VrSurface
     {
         readonly ControlGuide guide = new ControlGuide();
+        HeadsetSettings settings;
         ConfigEntry<bool> guideEnabled, guideHint;
         ConfigEntry<float> guideSize, guideGap;
         GuideMenu guideMenu;
@@ -21,7 +22,7 @@ namespace MechanicusVr
         {
             guideEnabled = config.Bind("Guide", "Enabled", false,
                 "Click the left stick on the main menu or a pause menu for VR controls.");
-            guideHint = config.Bind("Guide", "Hint", true, "Show a reminder above the main menu.");
+            guideHint = config.Bind("Guide", "Hint", true, "Show intro skip and main menu control hints.");
             guideSize = config.Bind("Guide", "Scale", 1f, new ConfigDescription(
                 "Size of the controls and hint relative to the fitted panel.",
                 new AcceptableValueRange<float>(.7f,1f)));
@@ -106,6 +107,7 @@ namespace MechanicusVr
 
         void ResetGuide(string reason)
         {
+            settings = null;
             bool visible = guide.Visible;
             var frame = guide.Frame;
             guide.Reset(reason);
@@ -151,14 +153,21 @@ namespace MechanicusVr
                         if (panel.Hit(b.Start,dir,out b.X,out b.Y,out var end))
                         {
                             b.End = end;
-                            b.Valid = f.Layout.Close.Contains(b.X,b.Y);
-                            if (b.Valid) f.OverClose |= bit;
+                            var hit = settings != null ? settings.Hit(f.Layout,b.X,b.Y) :
+                                f.Layout.Settings.Contains(b.X,b.Y) ? GuideAction.Settings :
+                                f.Layout.Close.Contains(b.X,b.Y) ? GuideAction.Close : GuideAction.None;
+                            b.Valid = hit != GuideAction.None;
+                            if (hit == GuideAction.Close) f.OverClose |= bit;
+                            if (i == 0) f.Left = hit;
+                            else f.Right = hit;
                         }
                     }
                     beam[i] = b;
                 }
                 if (!guide.Update(f)) return false;
                 if (!captured) mouse.Reset();
+                if (!guide.Visible) settings = null;
+                else if (guide.Click != GuideAction.None) SettingsClick(guide.Click);
                 if (guide.Visible != wasOpen) GuideRecord(guide.Reason,guide.Visible ? f : before);
             }
             catch (Exception e)
@@ -175,12 +184,13 @@ namespace MechanicusVr
             if (!guide.Visible) Array.Clear(beam,0,2);
             overviewRotate.Reset();
             edge.Reset();
-            endTurn.Update(false,false,0);
+            endTurn.Reset();
             return true;
         }
 
         void GuideFailure(Exception e)
         {
+            settings = null;
             guide.Reset("error");
             if (guideError != e.Message) plugin.Log.LogWarning("Guide unavailable: " + e.Message);
             guideError = e.Message;

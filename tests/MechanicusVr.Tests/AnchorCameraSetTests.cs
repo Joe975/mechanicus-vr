@@ -19,6 +19,18 @@ public class AnchorCameraSetTests
     }
 
     [Fact]
+    public void TutorialNeedsItsOwnCameraEvenWhenChildGraphicsUseTheBattleLayer()
+    {
+        var filter = new AnchorCameraSet();
+        filter.Label(5);
+        Assert.True(filter.Camera(1<<5));
+        Assert.False(filter.Camera(1<<26));
+        Assert.True(filter.Camera(1<<26,ownsPanel:true));
+        Assert.Equal(2,filter.Matching);
+        Assert.True(filter.Filter(true,true,1));
+    }
+
+    [Fact]
     public void KeepCompleteStackForAmbiguousOrMissingLabels()
     {
         var filter = new AnchorCameraSet();

@@ -23,11 +23,15 @@ namespace MechanicusVr
         readonly ConfigEntry<float> retrySeconds, renderScale, press, release, backHold;
 
         XrSession xr;
+        internal string InputProfile(int hand) => xr?.Input?.Profile(hand);
+        internal int? Buzz(int hand, float seconds, float amplitude) => xr?.Input?.Buzz(hand,seconds,amplitude);
         IntPtr device, context;
         D3D11.Copier copier;
         public readonly StereoView Stereo;
         readonly ConfigEntry<string> flipMethod;
-        readonly ConfigEntry<float> submitTimeoutMs, firstSubmitTimeoutMs;
+        readonly ConfigEntry<float> submitTimeoutMs, firstSubmitTimeoutMs, stallRestartSeconds, stallWindowSeconds;
+        readonly ConfigEntry<int> stallRestarts;
+        readonly StallRestarts restarts = new StallRestarts();
         readonly FirstSubmission startup = new FirstSubmission();
         readonly ConfigEntry<bool> runtimePacing;
         DisplayPacing monitorSync, gameCap;
@@ -36,6 +40,7 @@ namespace MechanicusVr
         int submitted, empty;
         float nextStats;
         string emptyReason;
+        readonly LayerGaps gaps = new LayerGaps();
 
         // Render-thread hand-off: one frame in flight (FrameGate), its data in these fields.
         static volatile XrRuntime current;
@@ -61,7 +66,7 @@ namespace MechanicusVr
         int slotGeneration;
         readonly EyeTextures textures = new EyeTextures(p => System.Runtime.InteropServices.Marshal.AddRef(p),
             p => D3D11.Release(p));
-        float nextAttempt;
+        float nextAttempt, lastTick;
         bool blocked;          // a non-transient failure: wait for the setting to be toggled
         bool wasEnabled;
         string lastReason;
@@ -117,7 +122,14 @@ namespace MechanicusVr
             flipMethod = config.Bind("Stereo", "FlipMethod", "Rows",
                 "Rows reverses the rows during swapchain copy. Blit flips a staging pair on the GPU. None is upside down for diagnostics.");
             submitTimeoutMs = config.Bind("Stereo", "SubmitTimeoutMs", 500f,
-                "Longest wait for the render thread to finish the previous frame before VR turns off.");
+                "Longest wait for the render thread to finish the previous frame before the headset session restarts.");
+            stallRestarts = config.Bind("OpenXR", "StallRestarts", 3,
+                new ConfigDescription("Headset session restarts allowed after stalled frames within StallWindowSeconds. Zero leaves VR off.",
+                    new AcceptableValueRange<int>(0, 16)));
+            stallWindowSeconds = config.Bind("OpenXR", "StallWindowSeconds", 600f,
+                "Forget a stall restart after this many seconds.");
+            stallRestartSeconds = config.Bind("OpenXR", "StallRestartSeconds", 1f,
+                "Wait before opening the headset session again after a stalled frame.");
             firstSubmitTimeoutMs = config.Bind("Stereo", "FirstSubmitTimeoutMs", FirstSubmission.DefaultMs,
                 new ConfigDescription("During startup let Unity advance while the first submit is in flight. Zero selects the ordinary blocking gate.",
                     new AcceptableValueRange<float>(0f, 60000f)));
@@ -129,6 +141,7 @@ namespace MechanicusVr
 
         public void Tick(float now)
         {
+            lastTick = now;
             if (pendingStop != null)
             {
                 if (gate.Idle) Close(pendingStop);
@@ -152,12 +165,24 @@ namespace MechanicusVr
             }
             timings.Update();
             try { Frame(now); timings.InputDone(); }
+            catch (SubmitStallException e) { Stalled(e, now); }
             catch (Exception e)
             {
                 plugin.Growth?.Cancel();
                 try { Off("OpenXR failed while running: " + e.Message, true); }
                 finally { Stop("error"); }
             }
+        }
+
+        // The stalled submit still owns the session. Stop defers closing it until
+        // that submit returns, then Tick opens a new one.
+        void Stalled(SubmitStallException e, float now)
+        {
+            plugin.Growth?.Cancel();
+            bool again = restarts.Allow(now, stallRestarts.Value, stallWindowSeconds.Value);
+            try { Off(e.Message + (again ? "; restarting" : ""), !again); }
+            finally { Stop("stall"); }
+            nextAttempt = now + Mathf.Max(0, stallRestartSeconds.Value);
         }
 
         void TryStart(float now)
@@ -362,7 +387,8 @@ namespace MechanicusVr
                     Stereo.SurfaceView.FinishPanel(layer && pendingStop == null,
                         layer && PanelBeforeLocate.Tracked(xr.ViewsTracked,Stereo.Scripted,virtualHands.Enabled));
                     slotGeneration = textures.Generation;
-                    int submitEvent = dispatch.Seal(layer && pendingStop == null);
+                    layer = layer && pendingStop == null;
+                    int submitEvent = dispatch.Seal(layer);
                     if (startup.Armed)
                         startup.Issued(ticks(), firstSubmitTimeoutMs.Value);
                     Trace.Mark(Phase.Issued);
@@ -375,6 +401,13 @@ namespace MechanicusVr
                     }
                 }
                 if (layer) submitted++; else empty++;
+                var gap = gaps.Observe(Time.frameCount,layer,pendingStop ?? emptyReason);
+                if (gap != null)
+                    plugin.Records.Write(gap.Str("state",xr.Life.State.ToString())
+                        .Int("shouldRender",(int)fs.ShouldRender).Bool("validViews",validViews)
+                        .Bool("tracked",xr.ViewsTracked).Str("source",Stereo.SourceName)
+                        .Str("context",plugin.LiveContext)
+                        .Str("scene",UnityEngine.SceneManagement.SceneManager.GetActiveScene().name));
                 float now = Time.realtimeSinceStartup;
                 if (now >= nextStats)
                 {
@@ -389,6 +422,7 @@ namespace MechanicusVr
                         .Str("head", Stereo.Scripted ? "scripted" : "tracked"));
                 }
             }
+            catch (SubmitStallException e) { Stalled(e, lastTick); }
             catch (Exception e)
             {
                 plugin.Growth?.Cancel();
@@ -470,6 +504,7 @@ namespace MechanicusVr
         void DrainSessionChange()
         {
             WaitForRenderThread();
+            gaps.Reset();
             Stereo.SurfaceView.FinishPanel(false, false);
             // PollEvents can end and restart the same session without Dispose.
             // XrLifecycle calls us before changing Running.
@@ -483,12 +518,12 @@ namespace MechanicusVr
                 long waitStart = timings.InputStart();
                 float limit = submitTimeoutMs.Value;
                 limit = float.IsNaN(limit) ? 500f : Math.Max(10f, Math.Min(limit, 60000f));
-                long start = ticks();
-                double budget = limit * (System.Diagnostics.Stopwatch.Frequency / 1000.0);
+                double perMs = System.Diagnostics.Stopwatch.Frequency / 1000.0;
+                var wait = StallWait.Start(ticks() / perMs);
                 while (!gate.Idle)
                 {
-                    if (ticks() - start > budget)
-                        throw new TimeoutException("render thread still submitting after " + limit + " ms");
+                    if (wait.Over(ticks() / perMs, limit))
+                        throw new SubmitStallException("render thread still submitting after " + limit + " ms");
                     yieldThread();
                 }
                 timings.GateWaited(waitStart);
@@ -548,6 +583,13 @@ namespace MechanicusVr
                 if (!test && block == ControlBlock.None)
                     row.Str("actions",s.Actions.ToString()).Bool("aim",s.AimValid).Bool("grip",s.GripValid)
                         .Num("select",s.Select).Num("squeeze",s.Squeeze).Num("confirm",s.Confirm).Num("back",s.Back);
+                if (!test && s.AimValid && s.GripValid)
+                {
+                    // The two poses are rigid on one controller. Compare with HandFit.
+                    var held = new PanelPose(s.GripPosition,s.GripRotation).RelativeTo(new PanelPose(s.AimPosition,s.AimRotation));
+                    row.Str("gripFromAim",held.Position.ToString()).Str("gripAhead",(held.Rotation*Vec3.Forward).ToString())
+                        .Bool("triggerTouched",s.TriggerTouched);
+                }
                 line.Obj(HandNames[h], row);
             }
             plugin.Records.Write(line);
@@ -557,7 +599,7 @@ namespace MechanicusVr
         void Neutralise()
         {
             inputContext = null;
-            virtualHands.Reset();
+            virtualHands.Reset(Stereo.SurfaceView.CapturingOverlay);
             Stereo.SurfaceView.ResetInput();
             overview.Update(false, 0, new Thresholds());
             clearAim.Update(false, 0, new Thresholds());
@@ -608,6 +650,7 @@ namespace MechanicusVr
 
         void Close(string why)
         {
+            gaps.Reset();
             if (current == this) current = null;
             pendingStop = null;
             timings.Next(0);

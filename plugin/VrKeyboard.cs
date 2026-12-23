@@ -162,7 +162,7 @@ namespace MechanicusVr
                 gripMask = 0;
                 edge.Reset();
                 anchorPress = default;
-                endTurn.Update(false, false, 0);
+                endTurn.Reset();
                 Array.Clear(beam, 0, 2);
                 editing = field;
                 if (!keys.Visible) return true;

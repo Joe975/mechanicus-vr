@@ -9,7 +9,7 @@ namespace MechanicusVr
 {
     // Read the pinned game's anchors after UIHudContainer.LateUpdate. Do not move
     // its RectTransforms or change the game's hierarchy, layout or raycast targets.
-    internal sealed class AnchoredHud
+    internal sealed partial class AnchoredHud
     {
         readonly Plugin plugin;
         readonly SeatedRig rig;
@@ -26,6 +26,9 @@ namespace MechanicusVr
         bool hasOpportunity;
         int warningCount;
         readonly ConfigEntry<int> limit, padding;
+        readonly ConfigEntry<float> backdrop;
+        readonly HashSet<int> backdrops = new HashSet<int>();
+        int hidden;
         readonly List<RenderTexture> layers = new List<RenderTexture>();
         readonly List<Transform> roots = new List<Transform>();
         readonly List<Vector3> positions = new List<Vector3>();
@@ -40,8 +43,10 @@ namespace MechanicusVr
         float metresPerPixel;
         string state;
 
-        public AnchoredHud(Plugin plugin, ConfigFile config, SeatedRig rig)
+        readonly BattlePanels panels;
+        public AnchoredHud(Plugin plugin, ConfigFile config, SeatedRig rig, BattlePanels panels)
         {
+            this.panels = panels;
             this.plugin = plugin;
             this.rig = rig;
             discovery = new CanvasDiscovery(plugin,config);
@@ -63,6 +68,9 @@ namespace MechanicusVr
                 new AcceptableValueRange<float>(0f,1f)));
             limit = config.Bind("Panel","AnchorPasses",4,new ConfigDescription("Maximum extra UI captures for overlapping labels.",
                 new AcceptableValueRange<int>(1,12)));
+            backdrop = config.Bind("Panel","HideBackdrop",.9f,new ConfigDescription(
+                "Hide dimmers that cover at least this share of the battle HUD both ways. Zero keeps them.",
+                new AcceptableValueRange<float>(0f,1f)));
             padding = config.Bind("Panel","AnchorPadding",2,new ConfigDescription("Crop padding in native pixels.",
                 new AcceptableValueRange<int>(0,32)));
         }
@@ -95,13 +103,17 @@ namespace MechanicusVr
             roots.Clear();
             positions.Clear();
             quads.Clear();
+            Console = null;
+            Main = null;
+            Keys.Clear();
+            Faces.Clear();
             warnings.Clear();
             hasOpportunity = false;
             warningCount = 0;
             groups.Clear();
             renderers.Clear();
             children.Clear();
-            batches = traceEyes = lifted = 0;
+            batches = traceEyes = lifted = hidden = 0;
             stack = default;
             selectedLayers = false;
             if (matched != null) Array.Clear(matched,0,matched.Length);
@@ -116,6 +128,9 @@ namespace MechanicusVr
             Clear();
             Transition("off");
         }
+
+        // The unit in the player's hand. Its label would sit over the copy.
+        public Transform InHand;
 
         // False asks the caller to draw the complete ordinary HUD, even if some
         // temporary textures have been filled. Never publish a partial split.
@@ -139,9 +154,24 @@ namespace MechanicusVr
                 if (!canvas || canvas.renderMode != RenderMode.ScreenSpaceCamera || !canvas.worldCamera ||
                     !VrSurface.HudCamera(canvas.worldCamera)) return Fallback("unexpected battle canvas");
                 metresPerPixel = panel.Width / panel.W * scale.Value;
-                foreach (Component label in container.GetComponentsInChildren(hudType, false))
-                    Collect(label, source, canvas.worldCamera, head, panel);
-                if (quads.Count == 0) return Fallback("no visible anchors");
+                var labels = container.GetComponentsInChildren(hudType, false);
+                var preview = DamageLine(labels);
+                bool detached = false;
+                foreach (Component label in labels)
+                {
+                    var line = preview.Line && preview.Label == label.transform ? preview.Line : null;
+                    if (Collect(label,source,canvas.worldCamera,head,panel,line)) detached = true;
+                }
+                if (panels.Enabled) CollectPanels(canvas.worldCamera,panel,detached);
+                IList<Canvas> canvases = null;
+                Camera tutorial = null;
+                if (panels.Enabled && plugin.LiveContext != null &&
+                    plugin.LiveContext.EndsWith("GameContextDungeonTutorial",StringComparison.Ordinal))
+                {
+                    canvases = discovery.Find(canvas);
+                    tutorial = CollectTutorial(canvases,panel);
+                }
+                if (quads.Count == 0 && Main == null) return Fallback("no visible anchors");
                 timings.Mark(Phase.Collected);
                 timings.Set(Phase.HudPasses, batches + 1);
 
@@ -152,14 +182,16 @@ namespace MechanicusVr
                     var ui = cameras[i];
                     if (!VrSurface.HudCamera(ui)) continue;
                     mask |= ui.cullingMask;
-                    if (stack.Camera(ui.cullingMask)) matched[i] = ui;
+                    // Tutorial children can be on layer 5 even though their
+                    // root canvas is rendered by a separate layer-26 camera.
+                    if (stack.Camera(ui.cullingMask,ui == tutorial)) matched[i] = ui;
                 }
                 bool requested = matchLayers.Value, pinned = plugin.Build == GameBuild.Steam14431362;
                 selectedLayers = stack.Filter(requested, pinned, 1);
                 study?.Inspect(source,cameras,stack);
                 int selected = 0;
                 // Limit the temporary cull changes to graphics rendered by these UI cameras.
-                var canvases = discovery.Find(canvas);
+                if (canvases == null) canvases = discovery.Find(canvas);
                 timings.Mark(Phase.Found);
                 foreach (var root in canvases)
                 {
@@ -172,11 +204,17 @@ namespace MechanicusVr
                     }
                     children.Clear();
                     root.GetComponentsInChildren(false,children);
+                    var area = root.transform as RectTransform;
                     study?.Root(canvas,root,children);
                     foreach (var r in children)
                     {
                         if (world && (mask & (1 << r.gameObject.layer)) == 0) continue;
                         if (groups.TryGetValue(r, out int batch)) selected++;
+                        else if (!world && !r.cull && IsBackdrop(r,area,root.worldCamera,panel))
+                        {
+                            batch = HudIsolation.Never;
+                            hidden++;
+                        }
                         renderers.Add(new RendererState(r, r.cull ? -1 : batch));
                     }
                 }
@@ -214,6 +252,23 @@ namespace MechanicusVr
             catch (Exception e) { return Fallback(e.GetType().Name + " " + e.Message); }
         }
 
+        bool IsBackdrop(CanvasRenderer r,RectTransform area,Camera ui,Surface panel)
+        {
+            float share = backdrop.Value;
+            if (!(share > 0) || !area || r.materialCount == 0) return false;
+            var rect = r.transform as RectTransform;
+            // Most graphics are far smaller than the canvas. Project the rest.
+            if (!rect || rect.rect.width*rect.lossyScale.x < area.rect.width*area.lossyScale.x*share ||
+                rect.rect.height*rect.lossyScale.y < area.rect.height*area.lossyScale.y*share) return false;
+            rect.GetWorldCorners(corners);
+            var a = ui.WorldToScreenPoint(corners[0]);
+            var b = ui.WorldToScreenPoint(corners[2]);
+            if (!HudIsolation.Backdrop(a.x,panel.H-b.y,b.x,panel.H-a.y,panel.W,panel.H,share)) return false;
+            if (backdrops.Add(r.GetInstanceID())) plugin.Records.Write(new JsonLine().Str("kind","hud-backdrop")
+                .Str("path",Probe.PathOf(r.transform)).Num("alpha",r.GetColor().a*r.GetAlpha()));
+            return true;
+        }
+
         bool Fallback(string reason)
         {
             Clear();
@@ -222,14 +277,40 @@ namespace MechanicusVr
             return false;
         }
 
-        void Collect(Component label, Camera source, Camera ui, Vec3 head, Surface panel)
+        bool Collect(Component label, Camera source, Camera ui, Vec3 head, Surface panel, Transform line)
         {
             // Only these direct roots are created by the pinned UIHudContainer.
             // The same health-bar prefab also appears in portraits and turn order.
             if (label.transform.parent != container.transform) throw new InvalidOperationException("nested UIHud");
+            // Split the child first so it owns its hit mapping before the parent.
+            // Both still use the game's actual label pivot and world target.
+            if (InHand && Observe.Field(label,"target") is Transform target && target && target.IsChildOf(InHand))
+            {
+                children.Clear();
+                label.GetComponentsInChildren(false,children);
+                foreach (var part in children) if (!part.cull && part.materialCount != 0) groups[part] = HudIsolation.Never;
+                return false;
+            }
+            bool detached = false;
+            if (line && Bounds(line,ui,panel,out var l,out var t,out var r,out var b))
+            {
+                CollectLabel(label,source,ui,head,panel,l,t,r,b,line);
+                detached = true;
+            }
+            if (Bounds(label.transform,ui,panel,out var left,out var top,out var right,out var bottom,detached))
+                CollectLabel(label,source,ui,head,panel,left,top,right,bottom);
+            return detached;
+        }
+
+        bool Bounds(Transform root,Camera ui,Surface panel,out float left,out float top,out float right,out float bottom,
+            bool excludeRegistered = false)
+        {
             children.Clear();
-            label.GetComponentsInChildren(false, children);
-            float left = panel.W, top = panel.H, right = 0, bottom = 0;
+            root.GetComponentsInChildren(false, children);
+            if (excludeRegistered)
+                for (int i=children.Count-1; i>=0; i--)
+                    if (groups.ContainsKey(children[i])) children.RemoveAt(i);
+            left = panel.W; top = panel.H; right = bottom = 0;
             foreach (var r in children)
             {
                 if (r.cull || r.materialCount == 0) continue;
@@ -245,7 +326,12 @@ namespace MechanicusVr
                     bottom = Mathf.Max(bottom,panel.H-pixel.y);
                 }
             }
-            if (!(left < right && top < bottom)) return;
+            return left < right && top < bottom;
+        }
+
+        void CollectLabel(Component label, Camera source, Camera ui, Vec3 head, Surface panel,
+            float left,float top,float right,float bottom,Transform line = null)
+        {
             if (Observe.Field(label,"linkedCamera") as Camera != source)
                 throw new InvalidOperationException("unexpected HUD camera");
             Vector3 world;
@@ -264,17 +350,16 @@ namespace MechanicusVr
                 if (extra > 0) lifted++;
                 height += extra;
             }
-            var quad = new HudQuad(label.GetInstanceID(),
+            var quad = new HudQuad(line ? line.GetInstanceID() : label.GetInstanceID(),
                 Math.Max(0,Mathf.FloorToInt(left)-pad), Math.Max(0,Mathf.FloorToInt(top)-pad),
                 Math.Min(panel.W,Mathf.CeilToInt(right)+pad), Math.Min(panel.H,Mathf.CeilToInt(bottom)+pad),
                 pivot.x, panel.H-pivot.y, new Vec3(local.x,local.y,local.z), head,
                 metresPerPixel, height, quads, limit.Value);
-            foreach (var r in children)
-                if (!r.cull && r.materialCount != 0)
-                {
-                    groups.Add(r,quad.Batch);
-                    stack.Label(r.gameObject.layer);
-                }
+            if (line)
+            {
+                var initial = quad.DetailPose(panels.DetailLift);
+                quad.PlaceDetails(panels.Resolve(PanelPart.Details,initial));
+            }
             if (warningContrast.Value > 0)
             {
                 var warning = default(HudWarning);
@@ -288,8 +373,19 @@ namespace MechanicusVr
                 if (warning.Valid) warningCount++;
                 warnings.Add(warning);
             }
+            Register(quad,line ? line : label.transform,world);
+        }
+
+        void Register(HudQuad quad,Transform root,Vector3 world)
+        {
+            foreach (var r in children)
+                if (!r.cull && r.materialCount != 0)
+                {
+                    groups.Add(r,quad.Batch);
+                    stack.Label(r.gameObject.layer);
+                }
             quads.Add(quad);
-            roots.Add(label.transform);
+            roots.Add(root);
             positions.Add(world);
             batches = Math.Max(batches,quad.Batch);
         }
@@ -312,13 +408,16 @@ namespace MechanicusVr
                 Mathf.CeilToInt(right),Mathf.CeilToInt(bottom));
         }
 
+        public RenderTexture Layer(HudQuad q) => layers[q.Batch-1];
+
         // Use the native sibling order, also used in reverse for hit testing.
         public void Draw(Material draw, bool flip, Matrix4x4 projection, Matrix4x4 view, Surface panel)
         {
             for (int index = 0; index < quads.Count; index++)
             {
                 var q = quads[index];
-                var texture = layers[q.Batch-1];
+                if (q == Console) continue; // Raised keys, drawn after the flat panels.
+                var texture = Layer(q);
                 draw.mainTexture = texture;
                 if (!draw.SetPass(0)) throw new InvalidOperationException("anchor pass unavailable");
                 float u0 = q.X / (float)texture.width, u1 = q.Right / (float)texture.width;
@@ -366,6 +465,7 @@ namespace MechanicusVr
             key = unchecked(key*31 + lift.Value.GetHashCode()*17 + moveLift.Value.GetHashCode() + lifted);
             key = unchecked(key*31 + metresPerPixel.GetHashCode());
             key = unchecked(key*31 + warningContrast.Value.GetHashCode() + (hasOpportunity ? warningCount : 0));
+            key = unchecked(key*31 + hidden);
             foreach (var q in quads) key = unchecked(key*31 + q.Id*13 + q.Batch);
             if (state == next && signature == key) return;
             state = next;
@@ -375,12 +475,12 @@ namespace MechanicusVr
             for (int i = 0; i < quads.Count; i++)
             {
                 var q = quads[i];
-                rows.Add(new JsonLine().Int("id",q.Id).Str("root",Probe.PathOf(roots[i]))
+                rows.Add(new JsonLine().Int("id",q.Id).Str("root",Probe.PathOf(roots[i])).Str("part",q.Part.ToString())
                     .Str("world",positions[i].ToString("F4")).Str("center",q.Face.Center.ToString())
                     .Int("batch",q.Batch).Int("left",q.X).Int("top",q.Y).Int("right",q.Right).Int("bottom",q.Bottom));
             }
             plugin.Records.Write(new JsonLine().Str("kind","anchor-hud").Str("state",next)
-                .Int("lifted",lifted).Num("moveLift",moveLift.Value)
+                .Int("lifted",lifted).Int("backdrops",hidden).Num("moveLift",moveLift.Value)
                 .Num("metresPerPixel",metresPerPixel)
                 .Num("warningContrast",warningContrast.Value).Int("warningLines",hasOpportunity ? warningCount : 0)
                 .Bool("filtered",selectedLayers).Int("allCameras",stack.Count)

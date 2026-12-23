@@ -13,6 +13,9 @@
   <ItemGroup>
     <Compile Include="../../core/*.cs" Link="core/%(Filename)%(Extension)" />
     <Compile Include="../../xr/*.cs" Link="xr/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../scripts/driver/settings-hands.txt" LogicalName="settings-hands.txt" />
+    <EmbeddedResource Include="../../plugin/Enginseer.hand" LogicalName="Enginseer.hand" />
+    <EmbeddedResource Include="../../plugin/KeyClick.wav" LogicalName="KeyClick.wav" />
   </ItemGroup>
 
   <ItemGroup>

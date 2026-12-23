@@ -1,5 +1,5 @@
 {
-  "version": "0.0.2",
+  "version": "0.0.3",
   "build": 14431362,
   "pins": {
     "Mechanicus.exe": "84C7334C80BC04D8D2259962FD09A9392A954C7366A3943B00F771EEEEEFAA85",
@@ -31,6 +31,7 @@
     "Stereo.UnitsPerMetre": "10.5",
     "Stereo.GradeMode": "Grade",
     "Stereo.GradeAutoExposure": "false",
+    "Stereo.RuntimePacing": "true",
     "Seated.InclineDegrees": "25",
     "Controls.NativeOverviewRotate": "true",
     "Panel.HudDistance": "0.96",

@@ -19,6 +19,11 @@ namespace MechanicusVr.Xr
         public bool Can(HandActions action) => Active && AimValid && (Actions & action) == action;
         public Vec3 AimPosition, GripPosition;
         public Quat AimRotation, GripRotation;
+        public bool Touch;                 // Oculus Touch controller, otherwise Index
+        public bool TriggerTouched;        // finger resting on the trigger, for the drawn hand only
+        public Vec3 HandPosition;          // where the drawn glove sits (HandFit)
+        public Quat HandRotation;
+        public float IndexCurl;
         public bool Active;                // the select action is bound and active on this hand
         public float Select, Squeeze, Confirm, Back, StickClick, StickX, StickY;
     }
@@ -76,8 +81,14 @@ namespace MechanicusVr.Xr
             foreach (var profile in XrBindings.Profiles)
             {
                 int code;
-                try { code = Suggest(profile); }
+                try { code = Suggest(profile, true); }
                 catch (XrException e) { code = e.Result; }
+                if (code != XrResults.Success)
+                {
+                    log("OpenXR bindings for " + profile + ": " + XrResults.Name(code) + ", trying without optional inputs");
+                    try { code = Suggest(profile, false); }
+                    catch (XrException e) { code = e.Result; }
+                }
                 SuggestResults[profile] = code;
                 log("OpenXR bindings for " + profile + ": " + XrResults.Name(code));
                 accepted |= code == XrResults.Success;
@@ -97,11 +108,12 @@ namespace MechanicusVr.Xr
             Ready = true;
         }
 
-        int Suggest(string profile)
+        int Suggest(string profile, bool optional)
         {
             ulong path = api.Path(instance, profile);
             profiles[path] = profile;
             var list = XrBindings.For(profile);
+            if (!optional) list.RemoveAll(b => b.Optional);
             var bindings = new XrActionSuggestedBinding[list.Count];
             for (int i = 0; i < list.Count; i++)
                 bindings[i] = new XrActionSuggestedBinding { Action = actions[list[i].Action], Binding = api.Path(instance, list[i].Path) };
@@ -162,6 +174,9 @@ namespace MechanicusVr.Xr
             s.Confirm = Float(XrBindings.Confirm, hand, HandActions.Confirm, ref s.Actions);
             s.Back = Float(XrBindings.Back, hand, HandActions.Back, ref s.Actions);
             s.StickClick = Float(XrBindings.StickClick, hand, HandActions.StickClick, ref s.Actions);
+            var unused = HandActions.None;
+            s.TriggerTouched = Float(XrBindings.TriggerTouch, hand, HandActions.None, ref unused) > .5f;
+            s.Touch = current[hand] == XrBindings.Touch;
             s.Active = (s.Actions & HandActions.Select) != 0;
             s.GripValid = s.Can(HandActions.Grip | HandActions.Squeeze);
             var q = Query(XrBindings.Stick, hand);
@@ -189,6 +204,15 @@ namespace MechanicusVr.Xr
                 !(v.CurrentState >= 0 && v.CurrentState <= 1)) return 0;
             mask |= bit;
             return v.CurrentState;
+        }
+
+        // The runtime's result, or null when nothing was sent.
+        public int? Buzz(int hand, float seconds, float amplitude)
+        {
+            if (!Ready || api.ApplyHapticFeedback == null || !(seconds > 0) || !(amplitude > 0)) return null;
+            var info = new XrHapticActionInfo { Type = XrT.HapticActionInfo, Action = actions[XrBindings.Buzz], SubactionPath = hands[hand] };
+            var pulse = new XrHapticVibration { Type = XrT.HapticVibration, Duration = (long)(seconds*1e9), Amplitude = Math.Min(1,amplitude) };
+            return api.ApplyHapticFeedback(session, &info, &pulse);
         }
 
         public const ulong ValidPose = XrT.LocationOrientationValid | XrT.LocationPositionValid;

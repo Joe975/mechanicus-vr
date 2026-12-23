@@ -10,6 +10,50 @@ namespace MechanicusVr.Core
         internal static bool Allowed(int build, string runDir) =>
             build == GameBuild.Steam14431362 && !string.IsNullOrEmpty(runDir);
 
+        // A final enemy turn can load Exploration before the next request.
+        // Follow only the instance identified by a real battle snapshot.
+        // No scene object or battle data is kept alive for the observer.
+        internal sealed class BattleWatch
+        {
+            FieldInfo field;
+            WeakReference fight;
+            string scene;
+            int fromFrame;
+
+            internal bool Active => fight != null;
+
+            internal string Sample(Type manager, string current, int frame)
+            {
+                fight = null;
+                field = manager.GetField("battleData", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                object data = field?.GetValue(null);
+                string state = (Field(data, "state") as Enum)?.ToString();
+                if (state == "IN_PROGRESS")
+                {
+                    fight = new WeakReference(data);
+                    scene = current;
+                    fromFrame = frame;
+                }
+                return state;
+            }
+
+            internal JsonLine Poll(string current)
+            {
+                if (!Active) return null;
+                object data = fight.Target;
+                if (data == null || scene != current || !ReferenceEquals(data, field.GetValue(null)))
+                {
+                    fight = null;
+                    return null;
+                }
+                string state = (Field(data, "state") as Enum)?.ToString();
+                if (state == "IN_PROGRESS") return null;
+                fight = null;
+                return new JsonLine().Str("kind", "battle-outcome").Str("scene", scene)
+                    .Int("fromFrame", fromFrame).Str("battle", state);
+            }
+        }
+
         // Screen coordinates are bottom-left in Unity and top-left in the driver.
         // Clip before finding the centre, including partially visible scroll items.
         internal static JsonLine Rect(float minX, float minY, float maxX, float maxY, int width, int height)
@@ -34,6 +78,37 @@ namespace MechanicusVr.Core
         {
             if (!(depth > 0) || float.IsInfinity(u) || float.IsInfinity(v) || float.IsNaN(u) || float.IsNaN(v)) return;
             row.Num(eye+"U",u).Num(eye+"V",1f-v);
+        }
+
+        internal static JsonLine Local(Vec3 p) => new JsonLine().Num("x",p.X).Num("y",p.Y).Num("z",p.Z);
+
+        internal static JsonLine Travel(SeatedTable table, PlayArea area)
+        {
+            var row = new JsonLine().Obj("focus", Local(table.BoardFocus))
+                .Obj("wanted", Local(table.RequestedFocus)).Bool("limited", table.Limited)
+                .Num("unitsPerMetre", table.UnitsPerMetre).Bool("guard", area != null);
+            if (area == null) return row;
+            var bounds = new List<JsonLine>();
+            foreach (var t in area.Bounds())
+                bounds.Add(new JsonLine().Bool("span", bounds.Count >= area.Count)
+                    .Num("left", t.Left).Num("right", t.Right).Num("back", t.Back).Num("front", t.Front));
+            return row.Num("margin", area.Margin).Num("obstacleWidth", area.ObstacleWidth).Objs("bounds", bounds);
+        }
+
+        // Pose is the pin's reference pixel. A growing description can
+        // move the visible centre and tab without changing that reference.
+        internal static JsonLine Panel(HudQuad q, Pin pin, bool automatic, float tabWidth,
+            Func<Vec3,JsonLine> point)
+        {
+            if (q == null || q.Part == PanelPart.None) return null;
+            var f = q.Face;
+            return new JsonLine().Int("id",q.Id).Str("part",q.Part.ToString())
+                .Str("group",q.Group.ToString()).Bool("lead",q.Lead)
+                .Str("pin",automatic ? "Auto" : pin.ToString()).Num("scale",q.Pose.Scale)
+                .Int("left",q.X).Int("top",q.Y).Int("right",q.Right).Int("bottom",q.Bottom)
+                .Obj("origin",point(q.Pose.Position)).Obj("center",point(f.Center))
+                .Obj("tab",point(q.Tab(tabWidth).Center))
+                .Objs("corners",new[] {point(f.At(0,1)),point(f.At(1,1)),point(f.At(1,0)),point(f.At(0,0))});
         }
 
         // The observer runs on the main thread. Cache metadata only, never scene objects.

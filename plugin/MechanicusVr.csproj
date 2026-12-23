@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <Compile Include="../core/*.cs" Link="core/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Enginseer.hand" LogicalName="Enginseer.hand" />
+    <EmbeddedResource Include="KeyClick.wav" LogicalName="KeyClick.wav" />
     <Compile Include="../xr/*.cs" Link="xr/%(Filename)%(Extension)" />
   </ItemGroup>
 

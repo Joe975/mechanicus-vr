@@ -13,7 +13,7 @@ namespace MechanicusVr
     {
         readonly Plugin plugin;
         readonly ConfigEntry<bool> enabled;
-        readonly ConfigEntry<float> margin, retry;
+        readonly ConfigEntry<float> margin, retry, obstacleWidth;
         readonly PlayArea pending = new PlayArea();
         PlayArea area;
         MonoBehaviour manager;
@@ -26,7 +26,10 @@ namespace MechanicusVr
         {
             this.plugin = plugin;
             enabled = config.Bind("Seated", "PlayAreaGuard", true,
-                "Keep artificial table travel over walkable ground. Hold horizontal travel while waiting for the grid.");
+                "Keep travel within the battle footprint. Hold horizontal travel while waiting for the grid.");
+            obstacleWidth = config.Bind("Seated", "ObstacleWidth", pending.ObstacleWidth,
+                new ConfigDescription("Maximum gap between floor tiles the camera can cross in game units. Zero for walkable tiles only.",
+                    new AcceptableValueRange<float>(0, 20)));
             margin = config.Bind("Seated", "PlayAreaMargin", pending.Margin,
                 new ConfigDescription("Extra game units around each walkable tile for the calibrated board centre.",
                     new AcceptableValueRange<float>(0, 5)));
@@ -62,6 +65,8 @@ namespace MechanicusVr
             return Observe.Field(grids[Ground], Nodes) as Array;
         }
 
+        internal PlayArea Current => enabled.Value ? area ?? pending : null;
+
         public PlayArea Read(bool placing)
         {
             if (placing || !enabled.Value) Reset();
@@ -85,6 +90,7 @@ namespace MechanicusVr
             }
             var current = area ?? pending;
             current.Margin = Setting(margin);
+            current.ObstacleWidth = Setting(obstacleWidth);
             return current;
         }
 
@@ -132,7 +138,8 @@ namespace MechanicusVr
                 row.Num("eyeX", eye.X).Num("eyeY", eye.Y).Num("eyeZ", eye.Z);
                 row.Num("wantedX", table.RequestedFocus.X).Num("wantedZ", table.RequestedFocus.Z)
                     .Num("focusX", table.BoardFocus.X).Num("focusZ", table.BoardFocus.Z)
-                    .Num("margin", Setting(margin)).Num("unitsPerMetre", table.UnitsPerMetre);
+                    .Num("margin", Setting(margin)).Num("obstacleWidth",Setting(obstacleWidth))
+                    .Num("unitsPerMetre", table.UnitsPerMetre);
             }
             plugin.Records.Write(row);
         }
